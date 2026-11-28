@@ -26,6 +26,13 @@ For documentation and getting started, visit
 
 ## Development
 
+The easiest setup is the dev container in [.devcontainer](.devcontainer/),
+which has every toolchain the repo needs (Rust, Deno, Node, Bikeshed, Caddy,
+scdoc, gh, Jujutsu, Claude Code). Open the repo in VS Code with Docker running
+and choose **Reopen in Container**. See
+[.devcontainer/README.md](.devcontainer/README.md) for what persists across
+rebuilds.
+
 Each package uses its own tooling — see the README in each directory for build
 and development instructions.
 

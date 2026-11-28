@@ -1,6 +1,7 @@
 # AGENTS.md
 
 ## Build & Run Commands
+- **Environment**: Everything below works inside the dev container (`.devcontainer/`), which is the supported setup
 - **Example server**: `MODE=DEV deno run --allow-net --allow-read --allow-env --watch=. example_server/app.ts`
 - **Local dev server**: `caddy run` from repo root (serves shim on :4000, proxies example server on :4001, both with TLS)
 - Tests are browser-based in `shim/tests/`
