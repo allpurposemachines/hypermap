@@ -24,11 +24,21 @@ Where the current implementation (`shim/`) diverges from the spec.
 
 ## Fetching and Navigation
 
+- **Activation as the `use` default action**: The spec makes activation the
+  default action of the `use` event, so any listener can cancel it. The
+  implementation activates from a `window` listener registered when the shim
+  loads, so a later `window` listener that calls `preventDefault()` runs too
+  late to stop the request. Listeners on nodes work as specified.
+
 - **Form response handling**: The spec describes handling both redirect (3xx)
   and direct (2xx) responses. The implementation only handles redirects
   (navigates to `response.url`).
 
 ## Data Model
+
+- **Navigation relation types**: The spec lets user agents offer commands for
+  following `next`, `prev`, `up`, `collection` and `item`. Neither the shim
+  nor Mech offers any yet, which the spec allows.
 
 - **`Hypermap.document`**: The spec defines a `document` attribute on Hypermap
   referencing the host Document. Not implemented.
@@ -41,12 +51,6 @@ Where the current implementation (`shim/`) diverges from the spec.
   This matches the implementation but the spec notes this may change to
   dispatch on the modified node with bubbling.
 
-- **`toJSON()` / `toView()` split**: The spec defines `toJSON()` as lossless
-  (includes full `#` attributes, round-trips through `fromJSON()`) and
-  `toView()` as lossy (replaces `#` with `{"type": "control"}`). The
-  implementation's current `toJSON()` behaves like the spec's `toView()` —
-  it needs to be renamed, and a lossless `toJSON()` needs to be added.
-
 - **`CollectionNode` shared members**: The spec defines CollectionNode with
   shared members (`size`, `toJSON()`, `toView()`). The implementation has an
   empty class — shared members need to be pulled up from MapNode/ListNode.
@@ -58,10 +62,11 @@ Where the current implementation (`shim/`) diverges from the spec.
 ## Security
 
 - **Script credential stripping**: The spec says script-initiated requests
-  (fetch, WebSocket, etc.) MUST NOT include cookies, Referer headers, or
-  Authorization headers. The implementation uses default `fetch()` behavior
-  in scripts, which includes cookies and referrer for same-origin requests.
-  (User agent requests during navigation correctly include credentials.)
+  (fetch, WebSocket, etc.) SHOULD NOT include cookies or Authorization
+  headers. The implementation uses default `fetch()` behavior in scripts,
+  which includes cookies for same-origin requests. (`Referer` is handled:
+  the shim sets a `no-referrer` policy for the document, though a script
+  can still override it per request.)
 
 - **`parentNode` traversal**: The spec says scripts must not traverse above
   their declaring node. The implementation exposes `parentNode` with no

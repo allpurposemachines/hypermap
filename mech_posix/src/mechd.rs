@@ -346,7 +346,11 @@ fn handle_command(
                 let script = r#"
                     (function() {
                         if (window.hypermap) {
-                            return { ok: true, data: JSON.parse(JSON.stringify(window.hypermap)) };
+                            // toView() hides attributes; older shims only had a lossy toJSON()
+                            const data = window.hypermap.toView
+                                ? window.hypermap.toView()
+                                : JSON.parse(JSON.stringify(window.hypermap));
+                            return { ok: true, data };
                         }
                         return {
                             ok: false,

@@ -36,7 +36,7 @@ networks similar to the World Wide Web. It is built around two core ideas:
 
 A <a>HyperMap resource</a> is a JSON object served with the
 <a>`application/vnd.hypermap+json`</a> media type. It uses a reserved `#` key
-to carry <a for="MapNode">attributes</a> such as navigation links, HTTP methods,
+to carry <a for="HypermapNode">attributes</a> such as navigation links, HTTP methods,
 and script references.
 
 When parsed, a HyperMap resource becomes a tree of <a>nodes</a> — maps, lists,
@@ -96,7 +96,7 @@ This specification depends on the following:
 
 The <dfn export>base URL</dfn> of a <a>HyperMap resource</a> is the URL from
 which the resource was fetched, after any redirects. All relative URLs in a
-resource — including `href` values in <a for="MapNode">attributes</a> and
+resource — including `href` values in <a for="HypermapNode">attributes</a> and
 script URLs — are resolved against this <a>base URL</a> using the URL
 resolution algorithm defined in [[!URL]].
 
@@ -139,29 +139,93 @@ An <dfn export>attributes object</dfn> MAY contain the following members:
 : `href`
 :: A string representing a URL, either absolute or relative to the
     resource's <a>base URL</a>. When present, the containing object becomes a
-    <a>control</a>.
+    <a>control</a>. Any other value is invalid.
 
 : `method`
 :: A string representing an HTTP method (e.g., `"GET"`, `"POST"`, `"PATCH"`,
     `"DELETE"`). Defaults to `"GET"` if omitted. Method strings MUST be
     uppercase. Clients MUST send the method string as-is without normalizing
     case. Implementations MUST NOT assume a fixed set of HTTP methods — any
-    valid HTTP method is permitted.
+    valid HTTP method is permitted. Any value that is not a string matching the
+    `token` production of [[RFC9110]] is invalid.
 
 : `scripts`
 :: An array of strings, each a URL pointing to a script to be loaded and
     executed by the <a>HyperMap user agent</a>. Scripts are scoped to the
-    {{MapNode}} that declares them. See [[#scripts]].
+    {{MapNode}} that declares them. See [[#scripts]]. Any other value is
+    invalid.
+
+: `rels`
+:: An array of strings, each a <a>relation type</a> that tells the
+    <a>HyperMap user agent</a> how to treat the <a>control</a>. See
+    [[#relation-types]]. Any value other than an array of strings is invalid.
+
+: `control`
+:: The boolean `true`, which makes the containing object a <a>control</a>
+    even if it has no `href`. See [[#event-only-controls]]. Any other value
+    is invalid.
+
+: `children`
+:: A JSON object mapping keys of the containing object to
+    <a>attributes objects</a> for those children. Arrays and primitives cannot
+    carry a `#` key, so their parent holds their attributes. An entry applies
+    only if the containing object has a child with that key and the child is a
+    JSON array or primitive; other entries are ignored. Objects carry their own
+    attributes in their own `#` key. Any value other than a JSON object is
+    invalid, and so is any entry whose value is not a JSON object.
+    See [[#child-attributes]].
+
+User agents MUST treat a member with an invalid value as if it were absent.
+Array-valued members have plural names; single-valued members have singular
+names.
 
 The `#` key MUST NOT be treated as regular data. Implementations MUST extract
-it during parsing and store its contents as the <a for="MapNode">attributes</a>
-on the resulting {{MapNode}}.
+it during parsing and store its contents as the
+<a for="HypermapNode">attributes</a> of the resulting nodes.
+
+<h3 id="extensibility">Extensibility</h3>
+
+HyperMap is a living standard. It has no version number, and the media type
+has no version parameter. Instead, the format only grows in ways that existing
+resources and user agents can absorb.
+
+Names of members of an <a>attributes object</a> fall into two spaces:
+
+* Names that do not contain U+003A (:) are reserved for this specification.
+    Authors MUST NOT use such a name unless this specification defines it, and
+    implementations MUST NOT give meaning to one it does not define.
+* Names that contain U+003A (:) are <dfn export>extension names</dfn>.
+    This specification will never define one. Authors and implementations MAY
+    use them for their own purposes, and SHOULD start them with a prefix
+    identifying who defines them, such as `"acme:priority"`.
+
+<div class="note">
+If an extension becomes widely used and is later standardized, the standard
+gives it a new name without a colon. The extension keeps working under its own
+name, so a popular library can never claim a name the standard needs.
+Extension names are for permanent private use, not for trying out features on
+their way into this specification; [[RFC6648]] describes the problems that
+causes.
+</div>
+
+User agents MUST ignore members of an <a>attributes object</a> that they do not
+understand, and MUST preserve them so that {{CollectionNode/toJSON()}}
+reproduces them.
+
+This specification only changes in ways that are compatible with existing
+resources: it may define new members and new valid values, but never changes
+the meaning of existing ones. Any new member MUST be designed so that a user
+agent that ignores it does not behave unsafely. For example, a member that
+grants authority fails safely when ignored, because the request is then made
+without that authority; a member that restricts what a user agent may do does
+not, and must be designed differently.
 
 <h3 id="controls">Controls</h3>
 
-A <dfn export>control</dfn> is a JSON object whose <a for="MapNode">attributes</a>
-include an `href` value. Controls represent navigable references to other
-resources or actions that can be triggered.
+A <dfn export>control</dfn> is a JSON object whose
+<a for="HypermapNode">attributes</a> include an `href` value, or a `control`
+value of `true`. Controls represent navigable references to other resources,
+actions that can be triggered, or both.
 
 A control's `method` defaults to `"GET"` if not specified. The child nodes of
 the control (excluding the `#` key) serve as form fields. For `GET` requests,
@@ -192,13 +256,150 @@ The first todo has an `href` pointing to its individual resource. The
 `newTodo` control will `POST` its contents to `/todos/` when triggered.
 </div>
 
+<h4 id="event-only-controls">Event-Only Controls</h4>
+
+A control without an `href` is an <dfn export>event-only control</dfn>.
+Using it dispatches a <a>use event</a> like any other control, but it has no
+default action: the resource's own scripts handle the event. This is the
+equivalent of an HTML `<button type="button">`, and like one, it does nothing
+when no script handles it.
+
+Events do not cross the boundary of a <a>HyperMap resource</a>, just as DOM
+events do not cross the boundary of an `<iframe>`. A client using a resource,
+such as an application driving it through a <a>HyperMap user agent</a>, is in
+the position of a user clicking a button: it does not receive the resource's
+events.
+
+<div class="example" id="example-event-only-control">
+<pre highlight="json">
+{
+  "todos": [],
+  "clearCompleted": {
+    "#": { "control": true }
+  }
+}
+</pre>
+
+A script listening for `use` events on `clearCompleted` removes completed
+todos without making a request.
+</div>
+
+<div class="note">
+For progressive enhancement, give the control an `href` as well, and have the
+script cancel the <a>use event</a>. User agents that do not run scripts then
+still make the request.
+</div>
+
+<h4 id="relation-types">Relation Types</h4>
+
+A <dfn export>relation type</dfn> tells the <a>HyperMap user agent</a> how to
+treat a <a>control</a>. Relation types are for user agents only: they are not
+part of {{CollectionNode/toView()}}, and user agents MUST NOT expose them to
+the clients or interfaces that use a resource, except through behavior this
+specification defines.
+
+<div class="note">
+Most hypermedia formats treat link relations as a vocabulary for clients to
+interpret, which turns them into a large and loosely defined semantic surface.
+HyperMap follows web browsers instead: a relation type exists only if the user
+agent does something with it, and that behavior is defined here.
+</div>
+
+The valid relation types are those listed below, all of which are registered
+in the IANA Link Relations registry ([[RFC8288]]). Any other value is ignored,
+and preserved like an unknown member. New relation types are added to this
+specification only together with the behavior user agents give them, and are
+registered with IANA if they are not already.
+
+<h5 id="resource-hint-relations">Resource Hints</h5>
+
+These relation types let user agents start work early. They are hints:
+ignoring them changes only performance.
+
+: `prefetch`
+:: The control's target is likely to be needed for a later navigation. If
+    the control's method is `"GET"`, the user agent MAY fetch the target
+    with low priority and use the response if the control is activated soon
+    afterwards. Ignored for other methods.
+
+: `preload`
+:: The control's target will be needed while processing the current
+    resource, for example by its scripts. If the control's method is
+    `"GET"`, the user agent SHOULD fetch the target early, without delaying
+    the rest of processing. Ignored for other methods.
+
+: `preconnect`
+:: The user agent will soon make requests to the target's origin, with any
+    method. The user agent MAY set up a connection to that origin early.
+
+User agents MUST NOT prefetch or preload a target with any method other than
+`"GET"`, since doing so would make a request with side effects that the user
+did not ask for.
+
+<h5 id="navigation-relations">Navigation</h5>
+
+These relation types describe a control's place in a structure of resources.
+User agents MAY provide their own commands for following them, in their own
+interface or API, such as "next page" or "up". Following one calls
+{{Hypermap/use()}} on the first control in tree order that has the relation
+type, which dispatches a <a>use event</a> as usual. User agents MAY also treat `next` as a `prefetch`
+hint.
+
+: `next`
+:: The target is the next resource in a series.
+
+: `prev`
+:: The target is the previous resource in a series.
+
+: `up`
+:: The target is the parent of the current resource in a hierarchy.
+
+: `collection`
+:: The target is a collection that the current resource is a member of.
+
+: `item`
+:: The target is a member of the collection the current resource represents.
+
+<h4 id="child-attributes">Attributes of Lists and Values</h4>
+
+The `children` member of a JSON object's <a>attributes object</a> holds the
+attributes of the object's array and primitive children, which cannot carry a
+`#` key themselves. This specification does not yet define any members that
+apply to lists or values; the mechanism exists so that future members, such as
+documentation or form field constraints, have somewhere to go.
+
+<div class="example" id="example-children">
+<pre highlight="json">
+{
+  "#": {
+    "children": {
+      "todos": { "acme:sortable": true }
+    }
+  },
+  "todos": [],
+  "newTodo": {
+    "#": {
+      "href": "/todos/",
+      "method": "POST",
+      "children": {
+        "title": { "acme:maxLength": 100 }
+      }
+    },
+    "title": ""
+  }
+}
+</pre>
+
+The `todos` list and the `title` value have attributes, held by their parents.
+</div>
+
 <h3 id="value-types">Value Types</h3>
 
 Within a <a>HyperMap resource</a>, values can be:
 
 : JSON objects
 :: Parsed into {{MapNode}} instances. If the object contains a `#` key,
-    its contents become the node's <a for="MapNode">attributes</a>.
+    its contents become the node's <a for="HypermapNode">attributes</a>.
 
 : JSON arrays
 :: Parsed into {{ListNode}} instances.
@@ -235,8 +436,23 @@ HyperMap tree. It extends {{EventTarget}}.
 [Exposed=*]
 interface HypermapNode : EventTarget {
   readonly attribute HypermapNode? parentNode;
+  readonly attribute object attributes;
 };
 </pre>
+
+The <dfn for="HypermapNode" export>attributes</dfn> of a node are an object
+holding the members of its <a>attributes object</a>, including
+<a>extension names</a>, but excluding invalid members and `children`. A
+{{MapNode}}'s attributes come from its own `#` key; a {{ListNode}}'s or
+{{ValueNode}}'s come from the `children` member of its parent's `#` key. If
+there are none, the attributes are an empty object. Scripts may modify the
+attributes, and {{CollectionNode/toJSON()}} serializes them as modified.
+
+Attributes belong to the node, not to the key it is stored under. Replacing a
+node, for example with {{MapNode/set()}}, replaces its attributes too. To
+change a value while keeping its attributes, set the existing
+{{ValueNode}}'s {{ValueNode/value}}, as {{Hypermap/input()}} does, and modify
+lists in place.
 
 <div class="note">
 The interface is named <code>HypermapNode</code> in this specification to avoid
@@ -304,6 +520,9 @@ interface CollectionNode : HypermapNode {
   <dd>
     Returns a lossless JSON-serializable representation of the collection.
     Child nodes are recursively serialized via their own `toJSON()`.
+    A {{MapNode}}'s <a for="HypermapNode">attributes</a>, including
+    <a>extension names</a>, are serialized as its `#` key, with the non-empty
+    attributes of its list and value children in its `children` member.
     The output can be passed back to {{Hypermap/fromJSON()}} to
     reconstruct an equivalent node tree.
   </dd>
@@ -314,7 +533,8 @@ interface CollectionNode : HypermapNode {
     Child nodes are recursively converted via their own `toView()`.
     Controls have their `#` key replaced with `{"type": "control"}` —
     consumers see that the node is a control but do not receive its
-    full attributes. This is the representation intended for rendering
+    full attributes. Other nodes' attributes are omitted, along with their
+    `#` key. This is the representation intended for rendering
     and integration scripts that do not need to know about hypermedia
     affordances.
   </dd>
@@ -326,25 +546,14 @@ A {{MapNode}} represents an ordered map of string keys to node
 values. It corresponds to a JSON object in the wire format.
 
 <pre class="idl">
-dictionary HypermapAttributes {
-  USVString href;
-  USVString method = "GET";
-  sequence&lt;USVString> scripts;
-};
-
 [Exposed=*]
 interface MapNode : CollectionNode {
-  readonly attribute HypermapAttributes attributes;
   boolean has(DOMString key);
   HypermapNode? at(DOMString key);
   MapNode set(DOMString key, HypermapNode value);
   MapNode delete(DOMString key);
 };
 </pre>
-
-The <dfn for="MapNode" export>attributes</dfn> of a {{MapNode}} are
-extracted from the `#` key during parsing. If no `#` key is present, the
-attributes are an empty object.
 
 <dl class="domintro">
   <dt><code><var>map</var>.has(<var>key</var>)</code></dt>
@@ -502,8 +711,10 @@ interface Hypermap : MapNode {
 
   <dt><code><var>hypermap</var>.use(<var>path</var>)</code></dt>
   <dd>
-    Resolves <var>path</var> to a {{HypermapNode}} and dispatches a
-    <a>use event</a> on it. Returns the target node.
+    Resolves <var>path</var> to a {{HypermapNode}}. If it is not a
+    <a>control</a>, throws a {{TypeError}}. Otherwise, dispatches a
+    <a>use event</a> on it and, unless the event was canceled,
+    <a lt="activate a control">activates</a> it. Returns the target node.
   </dd>
 
   <dt><code><var>hypermap</var>.nodeFromPath(<var>path</var>)</code></dt>
@@ -532,13 +743,23 @@ To <dfn export>parse a HyperMap resource</dfn> from a JSON string |json|:
 
     3. If |value| is a JSON object:
         1. If |value| has a `#` key, let |attrs| be its value. |attrs| MUST
-            be a JSON object. Extract from |attrs| the `href`, `method`, and
-            `scripts` members and construct a {{HypermapAttributes}} dictionary.
+            be a JSON object; otherwise, throw a {{TypeError}}.
         2. Remove the `#` key from |value|.
-        3. Return a new {{MapNode}} whose <a for="MapNode">attributes</a>
-            are the extracted {{HypermapAttributes}} (or an empty dictionary
-            if no `#` key was present), with the remaining key-value pairs
+        3. Let |node| be a new {{MapNode}} with the remaining key-value pairs
             as children, each recursively converted.
+        4. If |attrs| exists, set |node|'s <a for="HypermapNode">attributes</a>
+            to the result of <a>reading attributes</a> from |attrs|.
+        5. If |attrs| has a valid `children` member, then for each |key| →
+            |childAttrs| of it, if |node| has a child at |key| that is a
+            {{ListNode}} or {{ValueNode}}, set that child's
+            <a for="HypermapNode">attributes</a> to the result of
+            <a>reading attributes</a> from |childAttrs|.
+        6. Return |node|.
+
+To <dfn>read attributes</dfn> from an <a>attributes object</a> |attrs|,
+return a copy of |attrs| without its `children` member and without any member
+defined in [[#attributes-key]] whose value is invalid. Members with
+<a>extension names</a> are copied unchanged.
 
 2. Assert: |result| is a {{MapNode}} (since the top level MUST be a JSON
     object per [[#top-level-structure]]).
@@ -588,7 +809,11 @@ is dispatched when {{Hypermap/use()}} is called.
 The event's {{CustomEvent/detail}} object contains a `target` property
 referencing the {{HypermapNode}} that was used.
 
-Use events are dispatched on the target node and <a>bubble</a> up the tree.
+Use events are dispatched on the target node, <a>bubble</a> up the tree, and
+are cancelable. Their default action is to
+<a lt="activate a control">activate the control</a>, so a listener that calls
+{{Event/preventDefault()}} stops the request from being made. Scripts can use
+this to handle a control themselves.
 
 <h3 id="event-bubbling">Event Bubbling</h3>
 
@@ -605,7 +830,7 @@ their responses, and clients execute those scripts.
 
 <h3 id="script-declaration">Script Declaration</h3>
 
-Scripts are declared in the <a for="MapNode">attributes</a> of any {{MapNode}}
+Scripts are declared in the <a for="HypermapNode">attributes</a> of any {{MapNode}}
 using the `scripts` key. The value MUST be an array of strings, each being a
 URL (absolute or relative) pointing to a script resource.
 
@@ -648,7 +873,7 @@ node tree and begins loading scripts for every {{MapNode}} that declares them.
 To <dfn export>load scripts</dfn> for a {{MapNode}} |node|:
 
 1. Let |scripts| be the `scripts` array from |node|'s
-    <a for="MapNode">attributes</a>, or an empty array if not present.
+    <a for="HypermapNode">attributes</a>, or an empty array if not present.
 
 2. For each |scriptURL| in |scripts|, in parallel:
     1. Resolve |scriptURL| against the resource's <a>base URL</a>.
@@ -673,7 +898,7 @@ being discarded.
 <div class="note">
 A script may modify the tree in ways that trigger further script loading. For
 example, a script could modify the `scripts` array in a child node's
-<a for="MapNode">attributes</a>, causing new scripts to be loaded for that
+<a for="HypermapNode">attributes</a>, causing new scripts to be loaded for that
 node. This enables dynamic composition of behavior.
 </div>
 
@@ -681,7 +906,7 @@ node. This enables dynamic composition of behavior.
 
 Scripts loaded by a {{MapNode}} execute as ECMAScript modules. Each script
 receives a `hypermap` global that references the {{MapNode}} whose
-<a for="MapNode">attributes</a> declared it — not the root of the tree.
+<a for="HypermapNode">attributes</a> declared it — not the root of the tree.
 
 This scoping ensures that scripts are composable: a script that manages a
 stock price stream only needs to know about its own node, not the structure
@@ -746,7 +971,7 @@ steps:
 6. The resource is now live — scripts may modify the tree, listen for events,
     and establish network connections.
 
-When <a>navigation</a> occurs (via <a>control activation</a> or equivalent),
+When <a>navigation</a> occurs (via <a lt="activate a control">control activation</a> or equivalent),
 the current resource's lifecycle ends: pending script loads are cancelled,
 the node tree is discarded, and the lifecycle begins again from step 1 with
 the new resource.
@@ -757,21 +982,24 @@ the new resource.
 <h3 id="control-activation">Control Activation</h3>
 
 When a <a>control</a> is activated (via {{Hypermap/use()}} or equivalent client
-interaction), the <a>HyperMap user agent</a> SHOULD perform the following:
+interaction, unless the <a>use event</a> was canceled), the
+<a>HyperMap user agent</a> SHOULD perform the following:
 
 To <dfn export>activate a control</dfn> on a {{MapNode}} |control|:
 
-1. Let |href| be |control|'s <a for="MapNode">attributes</a>' `href`.
-2. Let |method| be |control|'s <a for="MapNode">attributes</a>' `method`,
+1. If |control|'s <a for="HypermapNode">attributes</a> have no `href`,
+    return. (It is an <a>event-only control</a>.)
+2. Let |href| be |control|'s <a for="HypermapNode">attributes</a>' `href`.
+3. Let |method| be |control|'s <a for="HypermapNode">attributes</a>' `method`,
     defaulting to `"GET"`.
-3. Resolve |href| against the resource's <a>base URL</a> to obtain |url|.
-4. If |method| is `"GET"`, serialize the contents of |control| (excluding the
-    `#` key) as URL-encoded query parameters and append them to |url|. Fetch
-    |url| with method GET.
-5. Otherwise, serialize the contents of |control| (excluding the `#` key) as
-    JSON. Fetch |url| with the specified |method|, a `Content-Type` of
-    `application/json`, and the serialized JSON as the request body.
-6. Process the response as defined in [[#form-submission]].
+4. Resolve |href| against the resource's <a>base URL</a> to obtain |url|.
+5. Let |data| be the contents of |control|, without `#` keys at any depth.
+6. If |method| is `"GET"`, serialize |data| as URL-encoded query parameters
+    and append them to |url|. Fetch |url| with method GET.
+7. Otherwise, serialize |data| as JSON. Fetch |url| with the specified
+    |method|, a `Content-Type` of `application/json`, and the serialized JSON
+    as the request body.
+8. Process the response as defined in [[#form-submission]].
 
 <h3 id="form-submission">Form Submission</h3>
 
@@ -829,6 +1057,11 @@ the client requests a HyperMap resource with a matching `Accept` header.
 
 Servers MAY also respond with `text/html` when the client accepts HTML (see
 [[#browser-delivery]]).
+
+Servers that choose the representation based on `Accept` MUST send
+`Vary: Accept`, so that caches, including responses fetched for
+<a>relation types</a> such as `prefetch`, are not reused for the other
+representation.
 
 
 <h2 id="user-agents">User Agents</h2>
@@ -890,9 +1123,26 @@ A minimal HTML document delivering a HyperMap resource:
 </pre>
 </div>
 
+<h3 id="referrer">Referrer</h3>
+
+User agents MUST NOT send the `Referer` header field (spelled that way in
+[[RFC9110]]) on any request made while processing a <a>HyperMap resource</a>:
+navigation, <a lt="activate a control">control activation</a>, script loading, resource hints, and
+requests made by scripts. Where a user agent cannot stop scripts from sending
+it, it MUST at least make it the default, as a browser-based user agent does by
+setting the document's referrer policy to `no-referrer`. Servers SHOULD also
+send `Referrer-Policy: no-referrer` with HyperMap responses.
+
+<div class="note">
+A resource's URL can carry information, such as identifiers or capabilities,
+that the next server has no business seeing. Resources that want the next
+server to know where a request came from can say so explicitly, in the data
+they send.
+</div>
+
 <h3 id="navigation">Navigation</h3>
 
-When <a>control activation</a> produces a new <a>HyperMap resource</a>, the
+When <a lt="activate a control">control activation</a> produces a new <a>HyperMap resource</a>, the
 <a>HyperMap user agent</a> replaces the current resource with the new one. The
 previous node tree is discarded and a new tree is constructed from the response.
 
@@ -912,7 +1162,7 @@ This specification distinguishes between two classes of network request:
 
 : <dfn>User agent requests</dfn>
 :: Requests made by the <a>HyperMap user agent</a> itself — during
-    <a>control activation</a>, <a>navigation</a>, and initial resource
+    <a lt="activate a control">control activation</a>, <a>navigation</a>, and initial resource
     loading. These represent the user's intent and SHOULD include ambient
     credentials (cookies, session tokens) as normal, analogous to a browser
     navigating to a URL when the user clicks a link.
@@ -921,9 +1171,8 @@ This specification distinguishes between two classes of network request:
 :: Requests made by scripts via `fetch()`, {{WebSocket}}, {{EventSource}},
     or similar APIs. These run autonomously and SHOULD NOT include ambient
     credentials. Specifically, script-initiated requests SHOULD omit cookies
-    (`credentials: "omit"`), the `Referer` header
-    (`referrerPolicy: "no-referrer"`), and any `Authorization` headers from
-    the browsing context.
+    (`credentials: "omit"`) and any `Authorization` headers from the
+    browsing context. They never send `Referer`; see [[#referrer]].
 
 <div class="note">
 Enforcing this distinction requires script execution isolation — the user

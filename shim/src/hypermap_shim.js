@@ -1,8 +1,48 @@
+const isPlainObject = (value) =>
+	value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const isStringArray = (value) =>
+	Array.isArray(value) && value.every((item) => typeof item === 'string');
+
+// An HTTP token (RFC 9110), which is what a method must be
+const httpToken = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+// Validity checks for the attribute members the spec defines. Members with
+// invalid values are treated as absent; unknown members are kept as-is.
+const definedAttributes = {
+	href: (value) => typeof value === 'string',
+	method: (value) => typeof value === 'string' && httpToken.test(value),
+	scripts: isStringArray,
+	rels: isStringArray,
+	control: (value) => value === true,
+};
+
+const readAttributes = (raw) => {
+	const attributes = {};
+	for (const [name, value] of Object.entries(raw)) {
+		const valid = definedAttributes[name];
+		if (name === 'children' || (valid && !valid(value))) {
+			continue;
+		}
+		attributes[name] = value;
+	}
+	return attributes;
+};
+
+const isEmpty = (object) => Object.keys(object).length === 0;
+
+const isControl = (node) =>
+	node instanceof MapNode && (
+		definedAttributes.href(node.attributes.href) ||
+		definedAttributes.control(node.attributes.control)
+	);
+
 class Node extends EventTarget {
 	#parent = null;
 
 	constructor() {
 		super();
+		this.attributes = {};
 	}
 
 	get parentNode() {
@@ -122,11 +162,30 @@ class MapNode extends CollectionNode {
 	}
 
 	toJSON() {
-		let baseObject = Object.fromEntries(this.innerMap);
-		if (this.attributes.href) {
-			baseObject['#'] = { type: 'control' };
+		const attributes = { ...this.attributes };
+		delete attributes.children;
+		const children = {};
+		for (const [key, child] of this.innerMap) {
+			if (!(child instanceof MapNode) && !isEmpty(child.attributes)) {
+				children[key] = child.attributes;
+			}
 		}
-		return baseObject;
+		if (!isEmpty(children)) {
+			attributes.children = children;
+		}
+		const json = isEmpty(attributes) ? {} : { '#': attributes };
+		for (const [key, child] of this.innerMap) {
+			json[key] = child.toJSON();
+		}
+		return json;
+	}
+
+	toView() {
+		const view = isControl(this) ? { '#': { type: 'control' } } : {};
+		for (const [key, child] of this.innerMap) {
+			view[key] = child.toView();
+		}
+		return view;
 	}
 }
 
@@ -203,7 +262,11 @@ class ListNode extends CollectionNode {
 	}
 
 	toJSON() {
-		return this.innerArray;
+		return this.innerArray.map((child) => child.toJSON());
+	}
+
+	toView() {
+		return this.innerArray.map((child) => child.toView());
 	}
 }
 
@@ -214,6 +277,10 @@ class ValueNode extends Node {
 	}
 
 	toJSON() {
+		return this.value;
+	}
+
+	toView() {
 		return this.value;
 	}
 }
@@ -242,45 +309,33 @@ class Hypermap extends MapNode {
 					  'Cannot convert object to node. Use a ValueNode class instead.',
 					);
 				}
-				const attributes = value['#'] || new MapNode();
+				const raw = '#' in value ? rawAttributes(value['#']) : {};
 				delete value['#'];
-				return new MapNode(
-					attributesFromNode(attributes),
-					new Map(
-					  Object.entries(value).map((
-					    [k, v],
-					  ) => [k, nodeFromJsonValue(v, true)]),
-					),
+				const children = new Map(
+					Object.entries(value).map(([k, v]) => [k, nodeFromJsonValue(v, true)]),
 				);
+				// Lists and values get their attributes from the parent's children member
+				if (isPlainObject(raw.children)) {
+					for (const [key, childRaw] of Object.entries(raw.children)) {
+						const child = children.get(key);
+						if (child && !(child instanceof MapNode) && isPlainObject(childRaw)) {
+							child.attributes = readAttributes(childRaw);
+						}
+					}
+				}
+				return new MapNode(readAttributes(raw), children);
 			}
 
 			// Otherwise it's a primitive value
 			return new ValueNode(value);
 		};
 
-		const attributesFromNode = (value) => {
+		// The # value has already been revived into nodes; turn it back into plain JSON
+		const rawAttributes = (value) => {
 			if (!(value instanceof MapNode)) {
-				throw new Error(
-					'Invalid attributes: must be a simple object with valid keys',
-				);
+				throw new Error('Invalid attributes: # must be an object');
 			}
-			try {
-				let attributes = {};
-				if (value.at('href')) {
-					attributes.href = value.at('href').value;
-				}
-				if (value.at('method')) {
-					attributes.method = value.at('method').value;
-				}
-				if (value.at('scripts')) {
-					attributes.scripts = value.at('scripts').innerArray.map(
-					  (node) => node.value,
-					);
-				}
-				return attributes;
-			} catch (e) {
-				throw new Error(`Invalid attribute values: ${e.message}`);
-			}
+			return value.toJSON();
 		};
 
 		const reviver = (_key, value) => {
@@ -316,6 +371,9 @@ class Hypermap extends MapNode {
 
 	use(path) {
 		const node = this.nodeFromPath(path);
+		if (!isControl(node)) {
+			throw new TypeError('Cannot use a node that is not a control');
+		}
 		const event = new CustomEvent('use', {
 			bubbles: true,
 			cancelable: true,

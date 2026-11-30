@@ -90,6 +90,8 @@ function template(body) {
 
 Your endpoint returns `template({ todos: [...] })` when the client accepts HTML.
 This gives you two representations of the same resource: raw JSON for programmatic clients, and an HTML host for browser-based user agents.
+Because the response depends on the `Accept` header, send `Vary: Accept` with both, so caches never serve one in place of the other.
+Also send `Referrer-Policy: no-referrer`: HyperMap user agents never send the `Referer` header.
 
 ## Mech
 

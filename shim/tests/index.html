@@ -73,6 +73,151 @@
 			});
 		});
 
+		describe("attributes", () => {
+			it("keeps extension members", () => {
+				const map = Hypermap.fromJSON('{"#": {"href": "/", "acme:priority": 2}}');
+				assert.equal(map.attributes['acme:priority'], 2);
+			});
+
+			it("treats invalid values of defined members as absent", () => {
+				const map = Hypermap.fromJSON('{"#": {"href": 5, "method": true, "scripts": "/a.js", "rels": "acme:x", "control": "yes", "children": []}}');
+				assert.deepEqual(map.attributes, {});
+			});
+
+			it("treats methods that aren't HTTP tokens as absent", () => {
+				for (const method of ['', 'PO ST', 'GET\n', 'DELETE()']) {
+					const map = Hypermap.fromJSON(JSON.stringify({ '#': { href: '/', method } }));
+					assert.isUndefined(map.attributes.method, JSON.stringify(method));
+				}
+				const map = Hypermap.fromJSON('{"#": {"href": "/", "method": "X-PURGE"}}');
+				assert.equal(map.attributes.method, 'X-PURGE');
+			});
+
+			it("parses rels", () => {
+				const map = Hypermap.fromJSON('{"#": {"href": "/", "rels": ["acme:create", "https://example.com/rels/x"]}}');
+				assert.deepEqual(map.attributes.rels, ['acme:create', 'https://example.com/rels/x']);
+			});
+
+			it("parses control", () => {
+				const map = Hypermap.fromJSON('{"#": {"control": true}}');
+				assert.isTrue(map.attributes.control);
+			});
+
+			it("gives lists and values their attributes from the parent's children", () => {
+				const map = Hypermap.fromJSON('{"#": {"children": {"todos": {"acme:sortable": true}, "title": {"acme:required": true}}}, "todos": [], "title": ""}');
+				assert.isTrue(map.at('todos').attributes['acme:sortable']);
+				assert.isTrue(map.at('title').attributes['acme:required']);
+				assert.isUndefined(map.attributes.children);
+			});
+
+			it("ignores children entries for objects", () => {
+				const map = Hypermap.fromJSON('{"#": {"children": {"obj": {"acme:x": 1}}}, "obj": {}}');
+				assert.deepEqual(map.at('obj').attributes, {});
+			});
+
+			it("defaults to empty attributes on every node", () => {
+				const map = Hypermap.fromJSON('{"list": [1], "value": 1}');
+				assert.deepEqual(map.attributes, {});
+				assert.deepEqual(map.at('list').attributes, {});
+				assert.deepEqual(map.at('value').attributes, {});
+			});
+		});
+
+		describe('lossless serialisation', () => {
+			it('round-trips all attributes', () => {
+				const resource = {
+					'#': {
+						href: '/todos/',
+						method: 'POST',
+						scripts: ['/a.js'],
+						rels: ['acme:create'],
+						'acme:priority': { level: 2 },
+						children: { title: { 'acme:required': true } }
+					},
+					title: '',
+					tags: ['a'],
+					clear: { '#': { control: true } }
+				};
+				const map = Hypermap.fromJSON(JSON.stringify(resource));
+				assert.deepEqual(JSON.parse(JSON.stringify(map)), resource);
+			});
+
+			it('writes changed child attributes back into the parent', () => {
+				const map = Hypermap.fromJSON('{"title": ""}');
+				map.at('title').attributes['acme:required'] = true;
+				assert.deepEqual(
+					JSON.parse(JSON.stringify(map)),
+					{ '#': { children: { title: { 'acme:required': true } } }, title: '' }
+				);
+			});
+		});
+
+		describe('resource hints', () => {
+			const hints = () => [...document.head.querySelectorAll('link[data-hypermap-hint]')]
+				.map((link) => [link.rel, link.href]);
+
+			afterEach(() => {
+				document.head.querySelectorAll('link[data-hypermap-hint]').forEach((link) => link.remove());
+				delete window.hypermap;
+			});
+
+			it('adds prefetch, preload and preconnect hints for GET controls', async () => {
+				const map = Hypermap.fromJSON(JSON.stringify({
+					a: { '#': { href: '/a', rels: ['prefetch'] } },
+					b: { '#': { href: '/b', rels: ['preload'] } },
+					c: { '#': { href: 'https://api.example.com/c', rels: ['preconnect'] } },
+				}));
+				await window.setHypermap(map);
+				assert.deepEqual(hints(), [
+					['prefetch', new URL('/a', location.href).href],
+					['preload', new URL('/b', location.href).href],
+					['preconnect', 'https://api.example.com/'],
+				]);
+			});
+
+			it('finds hinted controls anywhere in the tree', async () => {
+				const map = Hypermap.fromJSON('{"items": [{"more": {"#": {"href": "/more", "rels": ["prefetch"]}}}]}');
+				await window.setHypermap(map);
+				assert.deepEqual(hints(), [['prefetch', new URL('/more', location.href).href]]);
+			});
+
+			it('does not prefetch or preload controls with other methods', async () => {
+				const map = Hypermap.fromJSON('{"a": {"#": {"href": "/a", "method": "POST", "rels": ["prefetch", "preload", "preconnect"]}}}');
+				await window.setHypermap(map);
+				assert.deepEqual(hints(), [['preconnect', location.origin + '/']]);
+			});
+
+			it('ignores navigational and unknown rels', async () => {
+				const map = Hypermap.fromJSON('{"a": {"#": {"href": "/a", "rels": ["next", "acme:x"]}}}');
+				await window.setHypermap(map);
+				assert.deepEqual(hints(), []);
+			});
+		});
+
+		describe('referrer', () => {
+			it('sets a no-referrer policy for the document', () => {
+				const meta = document.head.querySelector('meta[name="referrer"]');
+				assert.equal(meta?.content, 'no-referrer');
+			});
+		});
+
+		describe('toView', () => {
+			it('replaces a control\'s attributes with a control marker', () => {
+				const map = Hypermap.fromJSON('{"todo": {"#": {"href": "/1", "acme:x": 1}, "title": "a"}}');
+				assert.deepEqual(map.toView(), { todo: { '#': { type: 'control' }, title: 'a' } });
+			});
+
+			it('marks event-only controls', () => {
+				const map = Hypermap.fromJSON('{"clear": {"#": {"control": true}}}');
+				assert.deepEqual(map.toView(), { clear: { '#': { type: 'control' } } });
+			});
+
+			it('drops attributes of nodes that are not controls', () => {
+				const map = Hypermap.fromJSON('{"#": {"acme:x": 1, "children": {"tags": {"acme:y": 2}}}, "tags": ["a"]}');
+				assert.deepEqual(map.toView(), { tags: ['a'] });
+			});
+		});
+
 		describe('serialisation', () => {
 			it('serialises an empty map', () => {
 				const map = new Hypermap({}, new Map());
@@ -260,6 +405,33 @@
 			});
 		});
 
+		describe("frame messages", () => {
+			afterEach(() => {
+				delete window.hypermap;
+			});
+
+			it("sends the parent the view, not the attributes", async () => {
+				const map = Hypermap.fromJSON('{"next": {"#": {"href": "/secret"}}}');
+				await window.setHypermap(map);
+				// Earlier tests may have queued messages, so wait for this test's
+				const received = new Promise((resolve) => {
+					const listener = (event) => {
+						const message = JSON.parse(event.data);
+						if (message.data?.flag) {
+							window.removeEventListener('message', listener);
+							resolve(message);
+						}
+					};
+					window.addEventListener('message', listener);
+				});
+
+				window.hypermap.set('flag', new ValueNode(true));
+
+				const message = await received;
+				assert.deepEqual(message.data, { next: { '#': { type: 'control' } }, flag: true });
+			});
+		});
+
 		describe("inputting values", () => {
 			afterEach(() => {
 				delete window.hypermap;
@@ -394,6 +566,53 @@
 				assert(stubFetch.calledOnce);
 				const call = stubFetch.firstCall;
 				assert.equal(call.args[1].body, '{"quantity":10}');
+			});
+
+			it('raises use events for event-only controls without making a request', async () => {
+				const stubNav = sandbox.stub(window.HypermapHelpers, 'navTo');
+				const stubFetch = sandbox.stub(window, 'fetch');
+				const handler = sinon.fake();
+				const map = Hypermap.fromJSON('{"clear": {"#": {"control": true}}}');
+				await window.setHypermap(map);
+				window.hypermap.at('clear').addEventListener('use', handler);
+
+				window.hypermap.use(['clear']);
+				await new Promise(resolve => setTimeout(resolve, 0));
+
+				assert(handler.calledOnce);
+				assert(stubNav.notCalled);
+				assert(stubFetch.notCalled);
+			});
+
+			it('does not activate a control when the use event is cancelled', async () => {
+				const stubNav = sandbox.stub(window.HypermapHelpers, 'navTo');
+				const map = Hypermap.fromJSON('{"next": {"#": {"href": "/next"}}}');
+				await window.setHypermap(map);
+				window.hypermap.at('next').addEventListener('use', (event) => event.preventDefault());
+
+				window.hypermap.use(['next']);
+
+				assert(stubNav.notCalled);
+			});
+
+			it('throws when using a node that is not a control', async () => {
+				const map = Hypermap.fromJSON('{"a": {}}');
+				await window.setHypermap(map);
+				assert.throws(() => window.hypermap.use(['a']), /not a control/);
+			});
+
+			it('leaves attributes out of the request body', async () => {
+				sandbox.stub(window.HypermapHelpers, 'navTo');
+				const stubFetch = sandbox.stub(window, 'fetch');
+				stubFetch.resolves({ status: 302, url: '/redirect/', ok: false });
+
+				const map = Hypermap.fromJSON('{"#": {"href": "/post/", "method": "POST", "children": {"title": {"acme:required": true}}}, "title": "a", "item": {"#": {"href": "/x"}, "name": "b"}}');
+				await window.setHypermap(map);
+
+				window.hypermap.use([]);
+				await new Promise(resolve => setTimeout(resolve, 0));
+
+				assert.equal(stubFetch.firstCall.args[1].body, '{"title":"a","item":{"name":"b"}}');
 			});
 
 			it('appends child data as query params for GET', async () => {
