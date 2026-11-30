@@ -6,6 +6,21 @@
 - **Local dev server**: `caddy run` from repo root (serves shim on :4000, proxies example server on :4001, both with TLS)
 - Tests are browser-based in `shim/tests/`
 
+## Version Control
+- **Use jj, not git**: The repo is a colocated Jujutsu repo (`.jj/` next to `.git/`). Use `jj` for all changes; `git` is fine for read-only commands (`git log`, `git diff`, `git blame`), but never `git commit`, `git checkout`, `git rebase`, `git stash` or `git reset`, which fight jj's view of the working copy
+- **Detached HEAD is normal**: In a colocated repo git always reports a detached HEAD; don't "fix" it
+- **Working copy is a commit**: `@` is always a commit and edits are snapshotted into it automatically, so there is no staging area or `git add`
+- **Start work**: `jj git fetch`, then `jj new main@origin` (or `jj new trunk()`) for a fresh change
+- **Describe as you go**: `jj describe -m 'Message'` names the current change; `jj commit -m 'Message'` describes it and starts a new empty change on top
+- **Small, stacked changes**: Prefer several focused changes over one large one. Edit an earlier change with `jj edit <rev>` or fold fixes in with `jj squash --into <rev>`; descendants rebase automatically
+- **Non-interactive only**: Always pass `-m` to `jj describe`, `jj commit`, `jj squash` and `jj split` (with file paths), so no editor opens. Avoid `jj split` without paths, `jj resolve` and `-i` flags
+- **Updating from main**: `jj git fetch && jj rebase -d main@origin`. Conflicts are recorded in the commits instead of stopping the rebase; check `jj log` for conflicted changes and fix them with `jj new <rev>`, edit, `jj squash`
+- **Who pushes where**: Project owners (currently only Daniel Feichtinger) may push straight to `main`; everyone else opens a pull request. Pushing to `main` deploys nothing (there's no CD, and packages are released by hand), but still only push when asked
+- **Pushing to main** (owners): `jj git fetch`, rebase if `main@origin` moved, then `jj bookmark set main -r @-` and `jj git push --bookmark main`
+- **Pushing for review** (everyone else): Name a bookmark (jj's branch) and push it: `jj bookmark create <name> -r @-` then `jj git push --bookmark <name>` (or `jj git push --change @-` for an auto-named bookmark). Open the PR with `gh pr create --head <name>`. After more edits, `jj bookmark set <name> -r @-` and push again
+- **Mistakes are recoverable**: `jj undo` reverts the last operation; `jj op log` lists every operation for `jj op restore`
+- **Inspecting**: `jj st`, `jj log`, `jj diff`, `jj show <rev>`; `jj log -r 'trunk()..@'` shows your unmerged stack
+
 ## Architecture
 - **mech_browser/**: Universal HyperMap client library (browser JS, uses iframes + postMessage)
 - **shim/**: Browser shim that parses HyperMap JSON and runs embedded scripts
