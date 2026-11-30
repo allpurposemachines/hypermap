@@ -1,0 +1,60 @@
+{
+	"name": "HyperMap",
+	"build": {
+		"dockerfile": "Dockerfile"
+	},
+	"workspaceFolder": "/workspaces/hypermap",
+	"workspaceMount": "source=${localWorkspaceFolder},target=/workspaces/hypermap,type=bind",
+	"remoteUser": "vscode",
+
+	// State that must survive rebuilds lives on the host, under
+	// ~/.devcontainers/hypermap/. Deleting the container (or the image, or
+	// running `docker volume prune`) doesn't touch it.
+	"initializeCommand": "mkdir -p \"${localEnv:HOME}/.devcontainers/hypermap/claude\" \"${localEnv:HOME}/.devcontainers/hypermap/gh\" \"${localEnv:HOME}/.devcontainers/hypermap/jj\" \"${localEnv:HOME}/.devcontainers/hypermap/caddy\"",
+	"mounts": [
+		// Claude Code: credentials, settings, history and sessions. With
+		// CLAUDE_CONFIG_DIR set, .claude.json lives in here too.
+		"source=${localEnv:HOME}/.devcontainers/hypermap/claude,target=/home/vscode/.claude,type=bind",
+		// GitHub CLI auth.
+		"source=${localEnv:HOME}/.devcontainers/hypermap/gh,target=/home/vscode/.config/gh,type=bind",
+		// Jujutsu user config (name, email, settings).
+		"source=${localEnv:HOME}/.devcontainers/hypermap/jj,target=/home/vscode/.config/jj,type=bind",
+		// Caddy's local CA, so the root certificate you trust on the host stays valid.
+		"source=${localEnv:HOME}/.devcontainers/hypermap/caddy,target=/home/vscode/.local/share/caddy,type=bind",
+
+		// Caches: named volumes (fast on macOS, disposable).
+		"source=hypermap-cargo-registry,target=/home/vscode/.cargo/registry,type=volume",
+		"source=hypermap-cargo-git,target=/home/vscode/.cargo/git,type=volume",
+		"source=hypermap-deno-cache,target=/home/vscode/.cache/deno,type=volume",
+		// Build output and node_modules: many small files, slow on the macOS bind mount.
+		"source=hypermap-mech-target,target=/workspaces/hypermap/mech_posix/target,type=volume",
+		"source=hypermap-www-node-modules,target=/workspaces/hypermap/www/node_modules,type=volume"
+	],
+	"containerEnv": {
+		"CLAUDE_CONFIG_DIR": "/home/vscode/.claude",
+		"DENO_DIR": "/home/vscode/.cache/deno"
+	},
+
+	"postCreateCommand": "bash .devcontainer/post-create.sh",
+
+	"forwardPorts": [4000, 4001, 8000, 8080],
+	"portsAttributes": {
+		"4000": { "label": "Caddy: shim (TLS)", "protocol": "https" },
+		"4001": { "label": "Caddy: example server (TLS)", "protocol": "https" },
+		"8000": { "label": "Example server" },
+		"8080": { "label": "Eleventy (www)" }
+	},
+
+	"customizations": {
+		"vscode": {
+			"extensions": [
+				"denoland.vscode-deno",
+				"rust-lang.rust-analyzer",
+				"anthropic.claude-code"
+			],
+			"settings": {
+				"deno.enablePaths": ["example_server"]
+			}
+		}
+	}
+}
