@@ -48,6 +48,8 @@ describe('HypermapNode.from()', () => {
 
 	it('builds a value from a primitive', () => {
 		expect(from(42)).toBeInstanceOf(HypermapValue);
+		expect(from('text').value).toBe('text');
+		expect(from('text').size).toBe(undefined);
 	});
 
 	it('is also available on subclasses, which check the type', () => {

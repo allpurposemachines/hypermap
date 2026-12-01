@@ -407,7 +407,7 @@ export { parentOf };
 // node, which is how the user agent takes capabilities.
 export const build = (json, onAttributes) => {
 	const root = makeNode(json);
-	const stack = [[root, json]];
+	const stack = root instanceof HypermapValue ? [] : [[root, json]];
 	while (stack.length > 0) {
 		const [node, source] = stack.pop();
 		if (node instanceof HypermapList) {

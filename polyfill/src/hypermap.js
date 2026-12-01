@@ -1,0 +1,182 @@
+// Hypermap: the document equivalent. It holds a tree's root, and is where
+// clients and scripts address nodes and act on them.
+
+import { describe, isJsonPrimitive, isPlainObject } from './attributes.js';
+import { eventParent, HypermapEventTarget, HypermapInputEvent, HypermapUseEvent } from './events.js';
+import {
+	adoptRoot,
+	HypermapList,
+	HypermapMap,
+	HypermapNode,
+	HypermapValue,
+	isControl,
+	parentOf,
+} from './nodes.js';
+import { parsePointer } from './pointer.js';
+
+const arrayIndex = /^(0|[1-9][0-9]*)$/;
+
+const notFound = (path) => new DOMException(`No node at ${JSON.stringify(path)}`, 'NotFoundError');
+
+const inactive = () => new DOMException('This Hypermap has been replaced by navigation', 'InvalidStateError');
+
+// Set from the class's static block, for the user agent.
+let activationOf;
+let setActivationOf;
+let markDiscarded;
+
+export class Hypermap extends HypermapEventTarget {
+	#root;
+	#activate = null;
+	#discarded = false;
+
+	constructor(root) {
+		super();
+		if (!(root instanceof HypermapNode)) {
+			throw new TypeError('A Hypermap\'s root must be a HypermapNode');
+		}
+		adoptRoot(root, this);
+		this.#root = root;
+	}
+
+	static {
+		activationOf = (hypermap) => hypermap.#activate;
+		setActivationOf = (hypermap, activate) => {
+			hypermap.#activate = activate;
+		};
+		markDiscarded = (hypermap) => {
+			hypermap.#discarded = true;
+			hypermap.#activate = null;
+		};
+	}
+
+	get root() {
+		return this.#root;
+	}
+
+	get [eventParent]() {
+		return null;
+	}
+
+	// Resolves a JSON Pointer (or checks a node) against this tree.
+	node(target) {
+		if (target instanceof HypermapNode) {
+			return this.#contains(target) ? target : null;
+		}
+		let node = this.#root;
+		for (const token of parsePointer(target)) {
+			if (node instanceof HypermapMap) {
+				node = node.at(token);
+			} else if (node instanceof HypermapList && arrayIndex.test(token)) {
+				const index = Number(token);
+				node = index < node.size ? node.at(index) : null;
+			} else {
+				node = null;
+			}
+			if (!node) {
+				return null;
+			}
+		}
+		return node;
+	}
+
+	// Sets a value as the client: beforeinput (cancelable), the change, then
+	// input. Returns whether the value was changed.
+	input(target, value) {
+		if (this.#discarded) {
+			throw inactive();
+		}
+		const node = this.#resolve(target);
+		if (!(node instanceof HypermapValue)) {
+			throw new TypeError('input() needs a value node');
+		}
+		if (!isJsonPrimitive(value)) {
+			throw new TypeError(`${describe(value)} is not a JSON primitive`);
+		}
+		const proceed = node.dispatchEvent(new HypermapInputEvent('beforeinput', { value }));
+		if (!proceed) {
+			return false;
+		}
+		node.value = value;
+		node.dispatchEvent(new HypermapInputEvent('input', { value }));
+		return true;
+	}
+
+	// Uses a control as the client: fills in data, fires a cancelable use
+	// event, and unless it's canceled, activates the control.
+	async use(target, data) {
+		if (this.#discarded) {
+			throw inactive();
+		}
+		const control = this.#resolve(target);
+		if (!isControl(control)) {
+			throw new TypeError('use() needs a control');
+		}
+		const inputs = data === undefined ? [] : collectInputs(control, data);
+		for (const [node, value] of inputs) {
+			this.input(node, value);
+		}
+		const proceed = control.dispatchEvent(new HypermapUseEvent());
+		if (proceed && control.hasAttribute('href') && this.#activate) {
+			await this.#activate(control);
+		}
+	}
+
+	toJSON() {
+		return this.#root.toJSON();
+	}
+
+	#resolve(target) {
+		const node = this.node(target);
+		if (!node) {
+			throw notFound(target instanceof HypermapNode ? target.path : target);
+		}
+		return node;
+	}
+
+	#contains(node) {
+		let top = node;
+		while (parentOf(top)) {
+			top = parentOf(top);
+		}
+		return top === this.#root;
+	}
+}
+
+// Matches form data against a control's fields, checking all of it before
+// anything changes.
+const collectInputs = (control, data) => {
+	const inputs = [];
+	const stack = [[control, data, control.path]];
+	while (stack.length > 0) {
+		const [node, value, path] = stack.pop();
+		if (isJsonPrimitive(value)) {
+			if (!(node instanceof HypermapValue)) {
+				throw new TypeError(`Can't put a value into ${path}, which isn't a value node`);
+			}
+			inputs.push([node, value]);
+			continue;
+		}
+		let entries;
+		if (Array.isArray(value) && node instanceof HypermapList) {
+			entries = value.map((item, index) => [index, item]);
+		} else if (isPlainObject(value) && node instanceof HypermapMap) {
+			entries = Object.keys(value).map((key) => [key, value[key]]);
+		} else {
+			throw new TypeError(`The data for ${path || 'the control'} doesn't match its shape`);
+		}
+		for (const [key, item] of entries.reverse()) {
+			const child = node.at(key);
+			if (!child || (typeof key === 'number' && key >= node.size)) {
+				throw notFound(`${path}/${key}`);
+			}
+			stack.push([child, item, `${path}/${key}`]);
+		}
+	}
+	return inputs;
+};
+
+// Internal to the polyfill.
+export const setActivation = (hypermap, activate) => setActivationOf(hypermap, activate);
+export const activation = (hypermap) => activationOf(hypermap);
+export const discard = (hypermap) => markDiscarded(hypermap);
