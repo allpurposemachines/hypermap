@@ -268,13 +268,13 @@ Let's add a "dueAt" time to our todos and a script that counts how many tasks ar
 }
 ```
 
-A script is an ES module whose default export is a function.
+A script is an ES module that exports a function named `start`.
 The user agent calls it for each node that declares the script, with a `Hypermap` whose `root` is that node, and an `AbortSignal` that fires when the node goes away or the client leaves the resource.
 You navigate the tree with `.at()` and paths such as `hypermap.node('/todos/0')`, and change it by setting `.value` or calling `.set()`:
 
 ```javascript
 // /assets/overdue_checker.js
-export default (hypermap, { signal }) => {
+export const start = (hypermap, { signal }) => {
   const timer = setInterval(() => {
     const now = new Date();
     let overdue = 0;

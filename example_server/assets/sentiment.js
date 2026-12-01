@@ -11,7 +11,7 @@ const sentimentAsText = (analyser, input) => {
 };
 
 // Updates the sentiment as the client types.
-export default (hypermap) => {
+export const start = (hypermap) => {
 	const analyser = new Sentiment();
 	hypermap.addEventListener('input', () => {
 		const text = hypermap.root.at('input').value ?? '';

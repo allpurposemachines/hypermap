@@ -43,12 +43,12 @@ attribute:
 
 ## Script modules
 
-A script is an ES module whose default export is a function, called once for
-each instance:
+A script is an ES module that exports a function named `start`, called once
+for each instance:
 
 ```javascript
 // /js/price-stream.js
-export default (hypermap, { signal }) => {
+export const start = (hypermap, { signal }) => {
   const socket = new WebSocket(new URL('stream', hypermap.url));
   socket.onmessage = (event) => {
     hypermap.root.at('price').value = JSON.parse(event.data).price;
@@ -107,7 +107,7 @@ stops the request, so a script can handle a control itself. A control with
 
 ```javascript
 // /js/refresh.js
-export default (hypermap) => {
+export const start = (hypermap) => {
   hypermap.root.at('refresh').addEventListener('use', async () => {
     const response = await fetch(new URL('price', hypermap.url));
     hypermap.root.at('price').value = (await response.json()).price;

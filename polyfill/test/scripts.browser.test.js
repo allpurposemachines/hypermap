@@ -20,7 +20,7 @@ const sandboxes = () => document.querySelectorAll('iframe[data-hypermap-script]'
 
 describe('scripts in sandboxes', () => {
 	it('run with their node, and their writes reach the frame\'s tree', async () => {
-		const script = await scriptURL(`export default (hypermap) => {
+		const script = await scriptURL(`export const start = (hypermap) => {
 			hypermap.root.at('status').value = 'started';
 			hypermap.root.set('url', hypermap.url);
 		};`);
@@ -31,7 +31,7 @@ describe('scripts in sandboxes', () => {
 	});
 
 	it('are isolated from the embedding page and have an opaque origin', async () => {
-		const script = await scriptURL(`export default (hypermap) => {
+		const script = await scriptURL(`export const start = (hypermap) => {
 			const check = (fn) => { try { return String(fn()); } catch (error) { return error.name; } };
 			hypermap.root.set('origin', String(self.origin));
 			hypermap.root.set('parentDocument', check(() => parent.document.title));
@@ -51,7 +51,7 @@ describe('scripts in sandboxes', () => {
 	});
 
 	it('have the Hypermap interface as globals, but not the user agent interface', async () => {
-		const script = await scriptURL(`export default (hypermap) => {
+		const script = await scriptURL(`export const start = (hypermap) => {
 			hypermap.root.set('globals', [
 				'Hypermap', 'HypermapNode', 'HypermapMap', 'HypermapList', 'HypermapValue',
 				'HypermapUseEvent', 'HypermapInputEvent', 'HypermapMutationObserver', 'HypermapMutationRecord',
@@ -77,11 +77,11 @@ describe('scripts in sandboxes', () => {
 
 	it('get a realm per script URL, shared by its instances but not with other scripts', async () => {
 		const writer = await scriptURL(`let count = 0;
-			export default (hypermap) => {
+			export const start = (hypermap) => {
 				globalThis.shared = 'set by writer';
 				hypermap.root.set('instance', ++count);
 			};`);
-		const reader = await scriptURL(`export default (hypermap) => {
+		const reader = await scriptURL(`export const start = (hypermap) => {
 			hypermap.root.set('shared', String(globalThis.shared));
 		};`);
 		const before = sandboxes().length;
@@ -99,7 +99,7 @@ describe('scripts in sandboxes', () => {
 
 	it('make requests with Origin: null, no cookies and no referrer, limited to allowed origins', async () => {
 		const target = await define({ body: { ok: true } });
-		const script = await scriptURL(`export default async (hypermap) => {
+		const script = await scriptURL(`export const start = async (hypermap) => {
 			const allowed = await fetch(hypermap.root.at('target').value).then((r) => r.status, (e) => e.name);
 			const blocked = await fetch(hypermap.root.at('elsewhere').value).then((r) => r.status, (e) => e.name);
 			hypermap.root.set('allowed', allowed);
@@ -118,7 +118,7 @@ describe('scripts in sandboxes', () => {
 
 	it('can cancel and handle a client\'s use, and act through the user agent', async () => {
 		const action = await define({ body: { submitted: true } });
-		const script = await scriptURL(`export default (hypermap) => {
+		const script = await scriptURL(`export const start = (hypermap) => {
 			hypermap.root.at('guarded').addEventListener('use', (event) => event.preventDefault());
 			hypermap.root.at('local').addEventListener('use', () => hypermap.root.set('handled', true));
 			hypermap.root.at('go').addEventListener('use', () => {});
@@ -141,7 +141,7 @@ describe('scripts in sandboxes', () => {
 	});
 
 	it('are stopped and their sandboxes removed on navigation and close', async () => {
-		const script = await scriptURL('export default () => {};');
+		const script = await scriptURL('export const start = () => {};');
 		const next = await define({ body: {} });
 		const mine = () => [...sandboxes()].filter((iframe) => iframe.dataset.hypermapScript === script);
 		const frame = await openWith({ '#': { scripts: [script] } });
@@ -155,7 +155,7 @@ describe('scripts in sandboxes', () => {
 	});
 
 	it('report errors to the frame', async () => {
-		const broken = await scriptURL('export default () => { throw new Error("broken script"); };');
+		const broken = await scriptURL('export const start = () => { throw new Error("broken script"); };');
 		const frame = await openWith({ '#': { scripts: [broken] } });
 		const error = await new Promise((resolve) => frame.addEventListener('error', resolve, { once: true }));
 		expect(error.message).toContain('broken script');
@@ -163,7 +163,7 @@ describe('scripts in sandboxes', () => {
 	});
 
 	it('need CORS on script files', async () => {
-		const script = await define({ type: 'text/javascript', body: 'export default () => {};', cors: false });
+		const script = await define({ type: 'text/javascript', body: 'export const start = () => {};', cors: false });
 		const frame = await openWith({ '#': { scripts: [script] } });
 		const error = await new Promise((resolve) => frame.addEventListener('error', resolve, { once: true }));
 		expect(error.message).toContain(script);

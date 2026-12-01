@@ -1,5 +1,5 @@
 // Moves the prices every couple of seconds while the resource is open.
-export default (hypermap, { signal }) => {
+export const start = (hypermap, { signal }) => {
 	const timer = setInterval(() => {
 		for (const [, stock] of hypermap.root.at('market')) {
 			const prevPrice = parseFloat(stock.at('price').value);

@@ -65,11 +65,11 @@ const setup = (json, modules, { url = 'https://service.example/resource' } = {})
 const script = (name) => `https://service.example/${name}.js`;
 
 describe('running scripts', () => {
-	it('calls a script\'s default export with a Hypermap scoped to its node', async () => {
+	it('calls a script\'s start export with a Hypermap scoped to its node', async () => {
 		const seen = [];
 		const { host, realms } = setup(
 			{ a: { '#': { scripts: ['/s.js'] }, b: 1 } },
-			{ [script('s')]: { default: (hypermap, { signal }) => seen.push([hypermap.root.toSource(), hypermap.root.parentNode, hypermap.url, signal.aborted]) } },
+			{ [script('s')]: { start: (hypermap, { signal }) => seen.push([hypermap.root.toSource(), hypermap.root.parentNode, hypermap.url, signal.aborted]) } },
 		);
 		await host.start();
 		expect(seen).toEqual([[{ '#': { scripts: ['/s.js'] }, b: 1 }, null, 'https://service.example/resource', false]]);
@@ -87,8 +87,8 @@ describe('running scripts', () => {
 				'#ignored': 0,
 			},
 			{
-				[script('a')]: { default: (h) => instances.push(['a', h.root.size]) },
-				[script('b')]: { default: (h) => instances.push(['b', h.root.size]) },
+				[script('a')]: { start: (h) => instances.push(['a', h.root.size]) },
+				[script('b')]: { start: (h) => instances.push(['b', h.root.size]) },
 			},
 		);
 		await host.start();
@@ -100,20 +100,20 @@ describe('running scripts', () => {
 		const roots = [];
 		const { host } = setup(
 			{ '#': { children: { l: { scripts: ['/s.js'] }, v: { scripts: ['/s.js'] } } }, l: [1, 2], v: 'x' },
-			{ [script('s')]: { default: (h) => roots.push(h.root.toSource()) } },
+			{ [script('s')]: { start: (h) => roots.push(h.root.toSource()) } },
 		);
 		await host.start();
 		expect(roots.sort()).toEqual([[1, 2], 'x'].sort());
 	});
 
-	it('reports scripts that fail to load or have no default function, and runs the rest', async () => {
+	it('reports scripts that fail to load or have no start function, and runs the rest', async () => {
 		const ran = vi.fn();
 		const { host, errors } = setup(
 			{ a: { '#': { scripts: ['/missing.js', '/bad.js', '/throws.js', '/good.js'] } } },
 			{
-				[script('bad')]: { notDefault: 1 },
-				[script('throws')]: { default: () => { throw new Error('boom'); } },
-				[script('good')]: { default: ran },
+				[script('bad')]: { default: () => {} },
+				[script('throws')]: { start: () => { throw new Error('boom'); } },
+				[script('good')]: { start: ran },
 			},
 		);
 		await host.start();
@@ -121,7 +121,7 @@ describe('running scripts', () => {
 		expect(errors).toHaveLength(3);
 		expect(errors.map((e) => e.message)).toEqual(expect.arrayContaining([
 			expect.stringContaining('boom'),
-			expect.stringContaining('default'),
+			expect.stringContaining('start'),
 			expect.stringContaining('missing'),
 		]));
 	});
@@ -131,7 +131,7 @@ describe('syncing with scripts', () => {
 	it('sends a script\'s writes to the authoritative tree', async () => {
 		const { hypermap, host } = setup(
 			{ a: { '#': { scripts: ['/s.js'] }, n: 1 } },
-			{ [script('s')]: { default: (h) => { h.root.at('n').value = 2; h.root.set('added', [true]); } } },
+			{ [script('s')]: { start: (h) => { h.root.at('n').value = 2; h.root.set('added', [true]); } } },
 		);
 		await host.start();
 		await until(() => hypermap.node('/a/added'));
@@ -143,7 +143,7 @@ describe('syncing with scripts', () => {
 		let scoped;
 		const { hypermap, host } = setup(
 			{ a: { '#': { scripts: ['/s.js'] }, n: 1 } },
-			{ [script('s')]: { default: (h) => {
+			{ [script('s')]: { start: (h) => {
 				scoped = h;
 				new HypermapMutationObserver((r) => records.push(...r.map((x) => x.type))).observe(h.root, { values: true, subtree: true });
 			} } },
@@ -160,7 +160,7 @@ describe('syncing with scripts', () => {
 		const aborted = [];
 		const { hypermap, host, realms } = setup(
 			{ list: [] },
-			{ [script('s')]: { default: (h, { signal }) => {
+			{ [script('s')]: { start: (h, { signal }) => {
 				const name = h.root.at('name').value;
 				started.push(name);
 				signal.addEventListener('abort', () => aborted.push(name));
@@ -181,8 +181,8 @@ describe('syncing with scripts', () => {
 		const { hypermap, host } = setup(
 			{ a: { '#': { scripts: ['/one.js'] } } },
 			{
-				[script('one')]: { default: (h, { signal }) => { started.push('one'); signal.onabort = () => started.push('-one'); } },
-				[script('two')]: { default: () => started.push('two') },
+				[script('one')]: { start: (h, { signal }) => { started.push('one'); signal.onabort = () => started.push('-one'); } },
+				[script('two')]: { start: () => started.push('two') },
 			},
 		);
 		await host.start();
@@ -195,7 +195,7 @@ describe('syncing with scripts', () => {
 		const aborted = vi.fn();
 		const { host, realms } = setup(
 			{ '#': { scripts: ['/s.js'] } },
-			{ [script('s')]: { default: (h, { signal }) => signal.addEventListener('abort', aborted) } },
+			{ [script('s')]: { start: (h, { signal }) => signal.addEventListener('abort', aborted) } },
 		);
 		await host.start();
 		host.destroy();
@@ -209,7 +209,7 @@ describe('client actions and scripts', () => {
 		const seen = [];
 		const { hypermap, host } = setup(
 			{ form: { '#': { scripts: ['/s.js'] }, age: 0 } },
-			{ [script('s')]: { default: (h) => {
+			{ [script('s')]: { start: (h) => {
 				h.addEventListener('beforeinput', (event) => {
 					if (event.value < 0) {
 						event.preventDefault();
@@ -230,7 +230,7 @@ describe('client actions and scripts', () => {
 		const handled = [];
 		const { hypermap, host, activate } = setup(
 			{ '#': { scripts: ['/s.js'] }, save: { '#': { href: '/save', method: 'POST' } }, clear: { '#': { control: true } } },
-			{ [script('s')]: { default: (h) => {
+			{ [script('s')]: { start: (h) => {
 				h.root.at('save').addEventListener('use', (event) => event.preventDefault());
 				h.root.at('clear').addEventListener('use', () => handled.push('clear'));
 			} } },
@@ -246,7 +246,7 @@ describe('client actions and scripts', () => {
 		const seen = vi.fn();
 		const { hypermap, host } = setup(
 			{ a: { '#': { scripts: ['/s.js'] } }, b: 0 },
-			{ [script('s')]: { default: (h) => h.addEventListener('input', seen) } },
+			{ [script('s')]: { start: (h) => h.addEventListener('input', seen) } },
 		);
 		await host.start();
 		await hypermap.input('/b', 1);
@@ -258,7 +258,7 @@ describe('client actions and scripts', () => {
 		let scoped;
 		const { hypermap, host, activate } = setup(
 			{ outer: 1, a: { '#': { scripts: ['/s.js'] }, form: { '#': { href: '/f' }, q: '' } } },
-			{ [script('s')]: { default: (h) => { scoped = h; } } },
+			{ [script('s')]: { start: (h) => { scoped = h; } } },
 		);
 		await host.start();
 		await expect(scoped.input('/form/q', 'x')).resolves.toBe(true);
@@ -277,8 +277,8 @@ describe('a hostile sandbox', () => {
 	// to its own instances and subtrees.
 	const hostile = async () => {
 		const modules = {
-			[script('good')]: { default: (h) => { h.root.set('ready', true); } },
-			[script('evil')]: { default: () => {} },
+			[script('good')]: { start: (h) => { h.root.set('ready', true); } },
+			[script('evil')]: { start: () => {} },
 		};
 		const ctx = setup({ good: { '#': { scripts: ['/good.js'] }, secret: 1 }, a: { '#': { scripts: ['/evil.js'] } }, ab: { kept: true } }, modules);
 		await ctx.host.start();
@@ -310,8 +310,8 @@ describe('a hostile sandbox', () => {
 
 	it('cannot answer another realm\'s events', async () => {
 		const modules = {
-			[script('slow')]: { default: () => {} },
-			[script('evil')]: { default: () => {} },
+			[script('slow')]: { start: () => {} },
+			[script('evil')]: { start: () => {} },
 		};
 		const ctx = setup({ form: { '#': { scripts: ['/slow.js'] }, v: 0 }, a: { '#': { scripts: ['/evil.js'] } } }, modules);
 		await ctx.host.start();

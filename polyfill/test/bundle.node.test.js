@@ -44,7 +44,7 @@ describe('the sandbox bundle', () => {
 
 		const messages = [];
 		port1.onmessage = (event) => messages.push(event.data);
-		const script = 'export default (hypermap) => { hypermap.root.at("n").value = hypermap.root.at("n").value + 1; };';
+		const script = 'export const start = (hypermap) => { hypermap.root.at("n").value = hypermap.root.at("n").value + 1; };';
 		port1.postMessage({ type: 'load', url: `data:text/javascript,${encodeURIComponent(script)}` });
 		await until(() => messages.some((m) => m.type === 'loaded'));
 		expect(messages.find((m) => m.type === 'loaded').error).toBeUndefined();

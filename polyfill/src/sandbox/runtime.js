@@ -78,8 +78,8 @@ export class SandboxRuntime {
 	async #load(url) {
 		try {
 			const module = await this.#importModule(url);
-			if (typeof module?.default !== 'function') {
-				throw new TypeError(`${url} has no default export function to run`);
+			if (typeof module?.start !== 'function') {
+				throw new TypeError(`${url} doesn't export a start function`);
 			}
 			this.#module = module;
 			this.#post({ type: 'loaded' });
@@ -101,7 +101,7 @@ export class SandboxRuntime {
 		const controller = new AbortController();
 		this.#instances.set(id, { replica, hypermap, controller });
 		try {
-			const result = this.#module.default(hypermap, { signal: controller.signal });
+			const result = this.#module.start(hypermap, { signal: controller.signal });
 			if (typeof result?.then === 'function') {
 				result.then(null, (error) => this.#report(id, error));
 			}

@@ -35,11 +35,11 @@ In short:
 - **Paths are JSON Pointers**, such as `/todos/0/title`.
 - **`toJSON()` is the view** (what `JSON.stringify()` gives: data, with
   controls marked but not described); `toSource()` is the lossless form.
-- **Scripts run in sandboxes.** A script is a module whose default export is
+- **Scripts run in sandboxes.** A script is a module whose `start` export is
   called for each node that declares it:
 
   ```js
-  export default (hypermap, { signal }) => {
+  export const start = (hypermap, { signal }) => {
   	// hypermap.root is the node that declared this script
   };
   ```

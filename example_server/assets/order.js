@@ -1,5 +1,5 @@
 // Marks the order as filled after a while, unless the resource is closed first.
-export default (hypermap, { signal }) => {
+export const start = (hypermap, { signal }) => {
 	const timer = setTimeout(() => {
 		hypermap.root.set('status', 'filled');
 	}, 5000);

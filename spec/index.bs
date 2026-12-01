@@ -1028,8 +1028,8 @@ runs a portfolio summary.
 
 <h3 id="script-modules">Script Modules</h3>
 
-A script is an ECMAScript module whose default export is a function. The user
-agent calls it once for each node that declares the script — an
+A script is an ECMAScript module that exports a function named `start`. The
+user agent calls it once for each node that declares the script — an
 <dfn>instance</dfn> of the script — with two arguments:
 
 1. A {{Hypermap}} whose {{Hypermap/root}} is the declaring node and whose
@@ -1040,7 +1040,7 @@ agent calls it once for each node that declares the script — an
 <div class="example" id="example-script-module">
 <pre highlight="javascript">
 // price-stream.js
-export default (hypermap, { signal }) => {
+export const start = (hypermap, { signal }) => {
   const socket = new WebSocket(new URL('stream', hypermap.url));
   socket.onmessage = (event) => {
     hypermap.root.at('price').value = JSON.parse(event.data).price;
@@ -1050,8 +1050,14 @@ export default (hypermap, { signal }) => {
 </pre>
 </div>
 
-The function may be asynchronous. A module that fails to load, or has no
-default export function, and an instance that throws, are reported (see
+<div class="note">
+The entry point is a named export, rather than a default, so that the
+contract between a service and user agents is a name that both sides spell
+out, and modules can add other exports later without ambiguity.
+</div>
+
+The function may be asynchronous. A module that fails to load, or doesn't
+export a `start` function, and an instance that throws, are reported (see
 {{HypermapFrame}}'s `error` event), and don't affect other scripts.
 
 <h3 id="script-scope">Script Scope</h3>
