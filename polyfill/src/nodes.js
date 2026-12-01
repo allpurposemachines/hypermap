@@ -1,0 +1,539 @@
+// The node tree: maps, lists and values.
+
+import {
+	checkAttribute,
+	defineEntry,
+	describe,
+	isControlAttributes,
+	isJsonPrimitive,
+	isPlainObject,
+	isPlainPrototype,
+	readAttributes,
+} from './attributes.js';
+import { eventParent, HypermapEventTarget } from './events.js';
+import { queueMutationRecord, setNodeCheck } from './observer.js';
+import { formatPointer } from './pointer.js';
+
+const emptyAttributes = Object.freeze({});
+
+// Internal access to private state, set from the classes' static blocks.
+let parentOf;
+let setParent;
+let ownerOf;
+let setOwnerOf;
+let attributesOf;
+let setAttributesOf;
+let mapChildren;
+let listChildren;
+let mapKeyOf;
+let appendBuilt;
+
+const queue = (init) => queueMutationRecord(init, parentOf);
+
+const hierarchyError = (message) => new DOMException(message, 'HierarchyRequestError');
+
+const checkValue = (value) => {
+	if (!isJsonPrimitive(value)) {
+		throw new TypeError(`${describe(value)} is not a JSON primitive (null, a boolean, a finite number or a string)`);
+	}
+	return value;
+};
+
+const isNode = (value) => value instanceof HypermapNode;
+setNodeCheck(isNode);
+
+// Turns a plain JSON value into a node, and checks that a node can be
+// inserted under parent: not an ancestor of it, and not a Hypermap's root.
+const prepareChild = (parent, value) => {
+	const child = isNode(value) ? value : HypermapNode.from(value);
+	for (let node = parent; node; node = parentOf(node)) {
+		if (node === child) {
+			throw hierarchyError('A node can\'t be inserted into itself or its descendants');
+		}
+	}
+	if (ownerOf(child)) {
+		throw hierarchyError('A Hypermap\'s root can\'t be inserted into another node');
+	}
+	return child;
+};
+
+// Removes a node from its parent, if it has one, queuing a record.
+const detach = (child) => {
+	const parent = parentOf(child);
+	if (parent instanceof HypermapMap) {
+		parent.delete(child.key);
+	} else if (parent instanceof HypermapList) {
+		parent.delete(listChildren(parent).indexOf(child));
+	}
+};
+
+const checkIndex = (index, limit) => {
+	if (!Number.isInteger(index) || index < 0 || index > limit) {
+		throw new RangeError(`Index ${String(index)} is out of range`);
+	}
+	return index;
+};
+
+export class HypermapNode extends HypermapEventTarget {
+	#parent = null;
+	#owner = null;
+	#attributes = emptyAttributes;
+
+	constructor() {
+		super();
+		if (new.target === HypermapNode) {
+			throw new TypeError('Illegal constructor: use HypermapMap, HypermapList or HypermapValue');
+		}
+	}
+
+	static {
+		parentOf = (node) => node.#parent;
+		setParent = (node, parent) => {
+			node.#parent = parent;
+		};
+		ownerOf = (node) => node.#owner;
+		setOwnerOf = (node, owner) => {
+			node.#owner = owner;
+		};
+		attributesOf = (node) => node.#attributes;
+		setAttributesOf = (node, attributes) => {
+			node.#attributes = Object.freeze(attributes);
+		};
+	}
+
+	// Builds a node tree from a JSON value. Objects carry their attributes in
+	// #, and lists and values theirs in the parent's children member.
+	static from(json) {
+		const node = build(json);
+		if (this !== HypermapNode && !(node instanceof this)) {
+			throw new TypeError(`${this.name}.from() can't make a ${this.name} from ${describe(json)}`);
+		}
+		return node;
+	}
+
+	get parentNode() {
+		return this.#parent;
+	}
+
+	get [eventParent]() {
+		return this.#parent ?? this.#owner;
+	}
+
+	// The node's key in its parent map, or index in its parent list.
+	get key() {
+		const parent = this.#parent;
+		if (parent instanceof HypermapMap) {
+			return mapKeyOf(this);
+		}
+		if (parent instanceof HypermapList) {
+			return listChildren(parent).indexOf(this);
+		}
+		return null;
+	}
+
+	// The node's JSON Pointer from the root of its tree.
+	get path() {
+		const tokens = [];
+		for (let node = this; node.#parent; node = node.#parent) {
+			tokens.push(node.key);
+		}
+		return formatPointer(tokens.reverse());
+	}
+
+	get attributes() {
+		return this.#attributes;
+	}
+
+	hasAttribute(name) {
+		return Object.hasOwn(this.#attributes, name);
+	}
+
+	getAttribute(name) {
+		return this.hasAttribute(name) ? this.#attributes[name] : null;
+	}
+
+	setAttribute(name, value) {
+		const frozen = checkAttribute(name, value);
+		const oldValue = this.getAttribute(name);
+		const attributes = { ...this.#attributes };
+		defineEntry(attributes, name, frozen);
+		this.#attributes = Object.freeze(attributes);
+		queue({ type: 'attributes', target: this, attributeName: name, oldValue });
+	}
+
+	removeAttribute(name) {
+		if (!this.hasAttribute(name)) {
+			return;
+		}
+		const oldValue = this.#attributes[name];
+		const attributes = { ...this.#attributes };
+		delete attributes[name];
+		this.#attributes = Object.freeze(attributes);
+		queue({ type: 'attributes', target: this, attributeName: name, oldValue });
+	}
+
+	// The view: data plus a marker on controls. It's what JSON.stringify()
+	// produces, so clients get the view unless they ask for the source.
+	toJSON() {
+		return serialise(this, false);
+	}
+
+	// The lossless form, which round-trips through from().
+	toSource() {
+		return serialise(this, true);
+	}
+}
+
+
+export class HypermapMap extends HypermapNode {
+	#children = new Map();
+	#keys = new WeakMap();
+
+	static {
+		mapChildren = (map) => map.#children;
+		mapKeyOf = (node) => parentOf(node).#keys.get(node);
+	}
+
+	get size() {
+		return this.#children.size;
+	}
+
+	has(key) {
+		return this.#children.has(key);
+	}
+
+	at(key) {
+		return this.#children.get(key) ?? null;
+	}
+
+	set(key, value) {
+		if (typeof key !== 'string') {
+			throw new TypeError('Map keys must be strings');
+		}
+		if (key === '#') {
+			throw new TypeError('"#" is reserved for attributes');
+		}
+		const child = prepareChild(this, value);
+		if (this.#children.get(key) === child) {
+			return this;
+		}
+		detach(child);
+		const old = this.#children.get(key);
+		if (old) {
+			setParent(old, null);
+			this.#keys.delete(old);
+		}
+		this.#children.set(key, child);
+		this.#keys.set(child, key);
+		setParent(child, this);
+		queue({
+			type: 'children',
+			target: this,
+			key,
+			addedNodes: [child],
+			removedNodes: old ? [old] : [],
+		});
+		return this;
+	}
+
+	delete(key) {
+		const old = this.#children.get(key);
+		if (old) {
+			this.#children.delete(key);
+			this.#keys.delete(old);
+			setParent(old, null);
+			queue({ type: 'children', target: this, key, removedNodes: [old] });
+		}
+		return this;
+	}
+
+	keys() {
+		return this.#children.keys();
+	}
+
+	values() {
+		return this.#children.values();
+	}
+
+	entries() {
+		return this.#children.entries();
+	}
+
+	forEach(callback, thisArg) {
+		for (const [key, node] of this.#children) {
+			callback.call(thisArg, node, key, this);
+		}
+	}
+
+	[Symbol.iterator]() {
+		return this.entries();
+	}
+
+	// Attaches a freshly built child without a record, for from().
+	static {
+		appendBuilt = (map, key, child) => {
+			map.#children.set(key, child);
+			map.#keys.set(child, key);
+			setParent(child, map);
+		};
+	}
+}
+
+
+export class HypermapList extends HypermapNode {
+	#children = [];
+
+	static {
+		listChildren = (list) => list.#children;
+	}
+
+	get size() {
+		return this.#children.length;
+	}
+
+	at(index) {
+		return this.#children.at(index) ?? null;
+	}
+
+	set(index, value) {
+		const child = prepareChild(this, value);
+		if (this.#children[index] === child) {
+			return this;
+		}
+		const ownIndex = parentOf(child) === this ? this.#children.indexOf(child) : -1;
+		checkIndex(index, this.#children.length - (ownIndex === -1 ? 1 : 2));
+		detach(child);
+		const old = this.#children[index];
+		setParent(old, null);
+		this.#children[index] = child;
+		setParent(child, this);
+		queue({ type: 'children', target: this, key: index, addedNodes: [child], removedNodes: [old] });
+		return this;
+	}
+
+	insert(index, value) {
+		const child = prepareChild(this, value);
+		const ownIndex = parentOf(child) === this ? this.#children.indexOf(child) : -1;
+		checkIndex(index, this.#children.length - (ownIndex === -1 ? 0 : 1));
+		detach(child);
+		this.#children.splice(index, 0, child);
+		setParent(child, this);
+		queue({ type: 'children', target: this, key: index, addedNodes: [child] });
+		return this;
+	}
+
+	append(...values) {
+		for (const value of values) {
+			const child = prepareChild(this, value);
+			detach(child);
+			this.insert(this.#children.length, child);
+		}
+		return this;
+	}
+
+	prepend(...values) {
+		for (const value of values.reverse()) {
+			this.insert(0, value);
+		}
+		return this;
+	}
+
+	delete(index) {
+		checkIndex(index, this.#children.length - 1);
+		const [old] = this.#children.splice(index, 1);
+		setParent(old, null);
+		queue({ type: 'children', target: this, key: index, removedNodes: [old] });
+		return this;
+	}
+
+	keys() {
+		return this.#children.keys();
+	}
+
+	values() {
+		return this.#children.values();
+	}
+
+	entries() {
+		return this.#children.entries();
+	}
+
+	forEach(callback, thisArg) {
+		this.#children.forEach((node, index) => callback.call(thisArg, node, index, this));
+	}
+
+	[Symbol.iterator]() {
+		return this.values();
+	}
+}
+
+export class HypermapValue extends HypermapNode {
+	#value;
+
+	constructor(value) {
+		super();
+		this.#value = checkValue(value);
+	}
+
+	get value() {
+		return this.#value;
+	}
+
+	set value(value) {
+		checkValue(value);
+		const oldValue = this.#value;
+		this.#value = value;
+		queue({ type: 'value', target: this, oldValue });
+	}
+}
+
+export const isControl = (node) => node instanceof HypermapMap && isControlAttributes(attributesOf(node));
+
+// Internal to the polyfill: a Hypermap's root has the Hypermap as its event
+// parent, and can't be moved into another tree.
+export const adoptRoot = (node, owner) => {
+	if (parentOf(node) || ownerOf(node)) {
+		throw hierarchyError('A Hypermap\'s root must be a node with no parent that isn\'t already a root');
+	}
+	setOwnerOf(node, owner);
+};
+
+export const releaseRoot = (node) => setOwnerOf(node, null);
+
+export { parentOf };
+
+// Builds a tree iteratively, so deep nesting can't overflow the stack.
+// onAttributes, if given, sees every raw attributes object along with its
+// node, which is how the user agent takes capabilities.
+export const build = (json, onAttributes) => {
+	const root = makeNode(json);
+	const stack = [[root, json]];
+	while (stack.length > 0) {
+		const [node, source] = stack.pop();
+		if (node instanceof HypermapList) {
+			const children = listChildren(node);
+			for (const item of source) {
+				const child = makeNode(item);
+				children.push(child);
+				setParent(child, node);
+				if (!(child instanceof HypermapValue)) {
+					stack.push([child, item]);
+				}
+			}
+			continue;
+		}
+		let raw = null;
+		for (const key of Object.keys(source)) {
+			const item = source[key];
+			if (key === '#') {
+				if (!isPlainObject(item)) {
+					throw new TypeError(`# must be an object, not ${describe(item)}`);
+				}
+				raw = item;
+				continue;
+			}
+			const child = makeNode(item);
+			appendBuilt(node, key, child);
+			if (!(child instanceof HypermapValue)) {
+				stack.push([child, item]);
+			}
+		}
+		if (raw) {
+			setAttributesOf(node, readAttributes(raw));
+			onAttributes?.(node, raw);
+			if (isPlainObject(raw.children)) {
+				for (const key of Object.keys(raw.children)) {
+					const entry = raw.children[key];
+					const child = node.at(key);
+					if (child && !(child instanceof HypermapMap) && isPlainObject(entry)) {
+						setAttributesOf(child, readAttributes(entry));
+						onAttributes?.(child, entry);
+					}
+				}
+			}
+		}
+	}
+	return root;
+};
+
+const makeNode = (value) => {
+	if (Array.isArray(value)) {
+		return new HypermapList();
+	}
+	if (isPlainObject(value) && isPlainPrototype(value)) {
+		return new HypermapMap();
+	}
+	return new HypermapValue(value);
+};
+
+// Copies a frozen attribute value into fresh, mutable JSON.
+const thaw = (value) => {
+	if (Array.isArray(value)) {
+		return value.map(thaw);
+	}
+	if (isPlainObject(value)) {
+		const copy = {};
+		for (const key of Object.keys(value)) {
+			defineEntry(copy, key, thaw(value[key]));
+		}
+		return copy;
+	}
+	return value;
+};
+
+const isEmpty = (object) => Object.keys(object).length === 0;
+
+const sourceAttributes = (map) => {
+	const attributes = thaw(attributesOf(map));
+	const children = {};
+	for (const [key, child] of mapChildren(map)) {
+		if (!(child instanceof HypermapMap) && !isEmpty(attributesOf(child))) {
+			defineEntry(children, key, thaw(attributesOf(child)));
+		}
+	}
+	if (!isEmpty(children)) {
+		defineEntry(attributes, 'children', children);
+	}
+	return isEmpty(attributes) ? null : attributes;
+};
+
+// Serialises iteratively: lossless (source) or the view.
+const serialise = (root, source) => {
+	const output = (node) => {
+		if (node instanceof HypermapValue) {
+			return node.value;
+		}
+		if (node instanceof HypermapList) {
+			return [];
+		}
+		const object = {};
+		const attributes = source ? sourceAttributes(node) : (isControl(node) ? { type: 'control' } : null);
+		if (attributes) {
+			defineEntry(object, '#', attributes);
+		}
+		return object;
+	};
+	const result = output(root);
+	const stack = [[root, result]];
+	while (stack.length > 0) {
+		const [node, target] = stack.pop();
+		if (node instanceof HypermapList) {
+			for (const child of listChildren(node)) {
+				const value = output(child);
+				target.push(value);
+				if (!(child instanceof HypermapValue)) {
+					stack.push([child, value]);
+				}
+			}
+		} else if (node instanceof HypermapMap) {
+			for (const [key, child] of mapChildren(node)) {
+				const value = output(child);
+				defineEntry(target, key, value);
+				if (!(child instanceof HypermapValue)) {
+					stack.push([child, value]);
+				}
+			}
+		}
+	}
+	return result;
+};
