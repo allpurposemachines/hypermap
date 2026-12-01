@@ -65,17 +65,17 @@ async fn reports_a_script_without_a_start_function() {
 }
 
 #[tokio::test]
-async fn gives_scripts_the_hypermap_interface_and_web_apis_but_no_deno_or_location() {
+async fn gives_scripts_the_hypermap_interface_web_apis_and_provided_apis_but_no_deno_or_location() {
 	let script = r#"export const start = (hypermap) => {
-		const names = ['HypermapMap', 'HypermapMutationObserver', 'URL', 'TextEncoder', 'AbortController', 'setTimeout', 'structuredClone', 'queueMicrotask', 'Deno', 'location', 'HypermapFrame', 'navigator'];
-		hypermap.root.set('globals', names.filter((name) => typeof globalThis[name] !== 'undefined').join());
+		const names = ['HypermapMap', 'HypermapMutationObserver', 'URL', 'TextEncoder', 'AbortController', 'setTimeout', 'structuredClone', 'queueMicrotask', 'MessageEvent', 'BroadcastChannel', 'LockManager', 'Deno', 'location', 'HypermapFrame'];
+		hypermap.root.set('globals', names.filter((name) => typeof globalThis[name] !== 'undefined').join() + ' ' + Object.keys(navigator).join());
 	};"#;
 	let mut channel = realm(script, &[]);
 	channel.send(json!({ "type": "load", "url": data_url(script) }));
 	next(&mut channel, "loaded").await;
 	channel.send(json!({ "type": "start", "id": 0, "snapshot": [0, null, []], "url": "https://example.com/r/" }));
 	let ops = next(&mut channel, "ops").await;
-	assert_eq!(ops["ops"][0]["n"][2], "HypermapMap,HypermapMutationObserver,URL,TextEncoder,AbortController,setTimeout,structuredClone,queueMicrotask");
+	assert_eq!(ops["ops"][0]["n"][2], "HypermapMap,HypermapMutationObserver,URL,TextEncoder,AbortController,setTimeout,structuredClone,queueMicrotask,MessageEvent,BroadcastChannel,LockManager locks");
 	channel.destroy();
 }
 

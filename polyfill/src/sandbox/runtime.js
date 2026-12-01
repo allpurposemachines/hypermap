@@ -7,6 +7,7 @@ import { discard, Hypermap, setHooks, setUrl } from '../hypermap.js';
 import { HypermapList, HypermapMap, HypermapNode, HypermapValue } from '../nodes.js';
 import { HypermapMutationObserver, HypermapMutationRecord } from '../observer.js';
 import { Replica } from '../sync.js';
+import { createProvided } from './provided.js';
 
 // The Hypermap interface, which scripts get as globals. The user agent
 // interface (navigator.hypermap, HypermapFrame) is for pages only.
@@ -48,9 +49,13 @@ export class SandboxRuntime {
 	#acts = new Map();
 	#nextAct = 0;
 
-	constructor(port, { importModule }) {
+	#other;
+
+	// other(message) takes messages the runtime doesn't handle itself.
+	constructor(port, { importModule, other = () => false }) {
 		this.#port = port;
 		this.#importModule = importModule;
+		this.#other = other;
 		port.onmessage = (event) => this.#receive(event.data);
 	}
 
@@ -72,6 +77,10 @@ export class SandboxRuntime {
 				return this.#event(message);
 			case 'act-result':
 				return this.#actResult(message);
+			default:
+				if (message !== null && typeof message === 'object') {
+					this.#other(message);
+				}
 		}
 	}
 
@@ -170,5 +179,26 @@ export class SandboxRuntime {
 // a script's module. Nothing here is specific to a host.
 export const connect = (port, { importModule, global = globalThis }) => {
 	installGlobals(global);
-	return new SandboxRuntime(port, { importModule });
+	const provided = createProvided({
+		post: (message) => port.postMessage(message),
+		DOMException: global.DOMException ?? globalThis.DOMException,
+		EventTarget: global.EventTarget ?? globalThis.EventTarget,
+		Event: global.Event ?? globalThis.Event,
+		MessageEvent: global.MessageEvent ?? globalThis.MessageEvent,
+	});
+	installProvided(global, provided);
+	return new SandboxRuntime(port, { importModule, other: provided.receive });
+};
+
+// Puts the provided APIs where the web has them, replacing an opaque
+// sandbox's own, which are isolated or throw.
+const installProvided = (global, { Lock, LockManager, BroadcastChannel, locks }) => {
+	const define = (target, name, value) => Object.defineProperty(target, name, { value, writable: true, configurable: true });
+	define(global, 'Lock', Lock);
+	define(global, 'LockManager', LockManager);
+	define(global, 'BroadcastChannel', BroadcastChannel);
+	if (global.navigator === undefined) {
+		define(global, 'navigator', {});
+	}
+	Object.defineProperty(global.navigator, 'locks', { value: locks, configurable: true, enumerable: true });
 };

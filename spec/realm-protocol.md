@@ -82,6 +82,36 @@ Errors are `{ name, message }`. The realm turns `TypeError`, `RangeError` and
 | `error` | `id`, `error` | An uncaught error from an instance. |
 | `stopped` | `id` | The instance's abort handlers have run. |
 
+### Provided APIs
+
+`navigator.locks` and `BroadcastChannel` (see the spec's Script Isolation)
+use messages of their own. The user agent keeps their state, shared by every
+realm of every open resource with the same origin; ids are chosen by the
+realm, unique within it. When a realm goes away, or the resource it runs for
+does, its locks are released, its queued requests dropped and its channels
+closed.
+
+| From | `type` | Members | Meaning |
+|---|---|---|---|
+| realm | `lock-request` | `lockId`, `name`, `mode`, `ifAvailable`, `steal` | Request a lock; `mode` is `exclusive` or `shared`. |
+| realm | `lock-release` | `lockId` | Release a held lock, or drop a queued request. |
+| realm | `lock-abort` | `lockId` | Drop a request that's still queued. |
+| realm | `lock-query` | `queryId` | Ask for the origin's held and pending locks. |
+| agent | `lock-granted` | `lockId` | The lock is held. |
+| agent | `lock-unavailable` | `lockId` | An `ifAvailable` request couldn't be granted at once, or the realm has too many. |
+| agent | `lock-stolen` | `lockId` | Another request stole the lock. |
+| agent | `lock-snapshot` | `queryId`, `held`, `pending` | Each a list of `{ name, mode, clientId }`. |
+| realm | `channel-open` | `channelId`, `name` | Open a channel. |
+| realm | `channel-post` | `channelId`, `data` | Post `data` to the other channels with the name. |
+| realm | `channel-close` | `channelId` | Close a channel. |
+| agent | `channel-message` | `channelId`, `data` | A message for an open channel. |
+
+A request is granted when no request for the name is queued ahead of it and
+no held lock conflicts (an exclusive lock conflicts with any other); queued
+requests are granted in order as locks are released. A stealing request takes
+the lock at once, and every holder gets `lock-stolen`. The user agent caps how
+many locks and channels a realm can have.
+
 A realm flushes its pending operations before each `act`, so the user agent
 applies the script's earlier writes first. The user agent flushes its pending
 sync items before each `event` and `act-result`, for the same reason.
@@ -141,6 +171,8 @@ send anything. A user agent:
   activation (see the spec), rejecting it with `NotAllowedError` otherwise;
 - presents a capability only when the control's `href` and `method` are those
   it was issued with;
+- accepts lock and channel messages only for the realm's own ids, and keeps
+  each realm to its resource's origin;
 - never sends capabilities, keys or the client's state into a realm.
 
 A user agent also waits a bounded time (5 seconds) for an `event-result`,

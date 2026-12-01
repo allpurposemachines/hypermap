@@ -11,6 +11,7 @@ pub mod json;
 pub mod pointer;
 pub mod realm;
 pub mod resource;
+pub mod services;
 pub mod sync;
 pub mod tree;
 

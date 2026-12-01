@@ -1146,11 +1146,26 @@ which matters most for clients that aren't people.
 </div>
 
 Scripts have the APIs of their realm that involve no origin, such as timers,
-{{SubtleCrypto}}, `fetch()` and {{WebSocket}}. User agents will also
-provide APIs scoped to the resource's origin, such as storage.
+{{SubtleCrypto}}, `fetch()` and {{WebSocket}}. User agents also provide APIs
+scoped to the resource's origin, with the web's interfaces, shared by every
+instance of every script in every open resource of that origin in the user
+agent:
 
-Issue: Define the provided APIs: storage, locks, and a broadcast channel
-between open resources of the same origin.
+* `navigator.locks`, the Web Locks API [[web-locks]], with lock names scoped
+    to the resource's origin. When a resource goes away, the locks its
+    scripts hold are released and their pending requests dropped.
+* `BroadcastChannel`, whose messages reach every other open channel with the
+    same name and origin, in any realm. Messages are JSON values: posting one
+    that JSON can't represent throws a "{{DataCloneError}}" {{DOMException}}.
+
+<div class="note">
+These replace the sandbox's own, which an opaque origin makes useless: the
+web's `navigator.locks` throws there, and its `BroadcastChannel` reaches only
+the same sandbox. The user agent carries them over the realm's port (see the
+realm protocol), and treats every call as untrusted.
+</div>
+
+Issue: Define storage, scoped to the resource's origin (#37).
 
 <h3 id="script-lifecycle">Script Lifecycle</h3>
 

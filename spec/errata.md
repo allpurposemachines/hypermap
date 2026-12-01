@@ -8,8 +8,8 @@ says otherwise, it applies to both.
 
 ## Implementation gaps
 
-- **Provided APIs:** scripts don't yet get the user agent's storage, locks or
-  broadcast channel (#37). They have the APIs of an opaque sandbox.
+- **Storage:** scripts don't yet get storage scoped to the resource's origin
+  (#37); they have `navigator.locks` and `BroadcastChannel` (Mech too).
 - **Sandbox URL (polyfill):** sandboxes are always `data:` URLs; the option to load them from
   a separate site for process isolation outside Chrome isn't implemented (#38).
 - **`location` in realms (polyfill):** a browser realm is a document, so it still has a

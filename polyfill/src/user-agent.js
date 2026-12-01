@@ -6,6 +6,7 @@ import { HypermapList, HypermapMap, isControl } from './nodes.js';
 import { activationRequest, capabilityFor, parseResource } from './resource.js';
 import { createIframeRealm } from './sandbox/frame.js';
 import { ScriptHost } from './scripts.js';
+import { ScriptServices } from './services.js';
 
 const mediaType = 'application/vnd.hypermap+json';
 
@@ -24,8 +25,18 @@ const requestOptions = {
 	redirect: 'follow',
 };
 
+// Set from the class's static block, for frames.
+let servicesOf;
+
 export class HypermapUserAgent {
 	#options;
+	// Locks and broadcast channels for scripts, shared by this user agent's
+	// frames, by origin.
+	#services = new ScriptServices();
+
+	static {
+		servicesOf = (agent) => agent.#services;
+	}
 
 	constructor(options = {}) {
 		this.#options = Object.freeze({ sandboxURL: options.sandboxURL ?? null });
@@ -187,6 +198,7 @@ export class HypermapFrame extends EventTarget {
 		this.#scripts?.destroy();
 		const scripts = new ScriptHost(hypermap, {
 			createRealm: (url, origins) => createIframeRealm(url, origins),
+			services: servicesOf(this.#agent),
 			onError: (error) => this.#reportScriptError(error),
 		});
 		this.#scripts = scripts;

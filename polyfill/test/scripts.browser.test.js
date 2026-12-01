@@ -185,6 +185,44 @@ describe('scripts in sandboxes', () => {
 		frame.close();
 	});
 
+	it('share locks and broadcast channels with other pages of the same origin', async () => {
+		const agent = new HypermapUserAgent();
+		const script = await scriptURL(`export const start = (hypermap) => {
+			const channel = new BroadcastChannel('news');
+			channel.onmessage = (event) => hypermap.root.set('heard', event.data);
+			hypermap.root.at('say').addEventListener('use', () => channel.postMessage({ from: hypermap.root.at('who').value }));
+			hypermap.root.at('hold').addEventListener('use', () => {
+				navigator.locks.request('r', () => {
+					hypermap.root.set('holding', true);
+					return new Promise(() => {});
+				});
+			});
+			hypermap.root.at('try').addEventListener('use', () => {
+				navigator.locks.request('r', { ifAvailable: true }, (lock) => hypermap.root.set('got', lock !== null));
+			});
+			hypermap.root.set('apis', [navigator.locks instanceof LockManager, typeof Lock, typeof BroadcastChannel].join());
+		};`);
+		const body = (who) => ({ '#': { scripts: [script] }, who, say: { '#': { control: true } }, hold: { '#': { control: true } }, try: { '#': { control: true } } });
+		const loaded = (frame) => new Promise((resolve) => frame.addEventListener('load', resolve, { once: true }));
+		const one = await agent.open(await define({ body: body('one') }));
+		const two = await agent.open(await define({ body: body('two') }));
+		await Promise.all([one.hypermap.node('/apis') ? null : loaded(one), two.hypermap.node('/apis') ? null : loaded(two)]);
+		await until(() => one.hypermap.node('/apis') && two.hypermap.node('/apis'));
+		expect(one.hypermap.node('/apis').value).toBe('true,function,function');
+		await one.hypermap.use('/say');
+		await until(() => two.hypermap.node('/heard'));
+		expect(two.hypermap.node('/heard').toSource()).toEqual({ from: 'one' });
+		await one.hypermap.use('/hold');
+		await until(() => one.hypermap.node('/holding'));
+		await two.hypermap.use('/try');
+		await until(() => two.hypermap.node('/got'));
+		expect(two.hypermap.node('/got').value).toBe(false);
+		one.close();
+		await two.hypermap.use('/try');
+		await until(() => two.hypermap.node('/got').value === true);
+		two.close();
+	});
+
 	it('are stopped and their sandboxes removed on navigation and close', async () => {
 		const script = await scriptURL('export const start = () => {};');
 		const next = await define({ body: {} });

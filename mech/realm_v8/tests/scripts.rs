@@ -223,3 +223,49 @@ fn stops_every_realm_when_destroyed() {
 		assert!(page.use_control("/a", None).await.is_err());
 	});
 }
+
+#[test]
+fn shares_locks_and_broadcast_channels_across_pages_of_an_origin() {
+	local(async {
+		let options = PageOptions::default();
+		let script = module(r#"export const start = (h) => {
+			const channel = new BroadcastChannel('news');
+			channel.onmessage = (event) => h.root.set('heard', event.data);
+			h.root.at('say').addEventListener('use', () => channel.postMessage({ from: h.root.at('who').value }));
+			h.root.at('hold').addEventListener('use', () => {
+				navigator.locks.request('r', () => { h.root.set('holding', true); return new Promise(() => {}); });
+			});
+			h.root.at('try').addEventListener('use', () => {
+				navigator.locks.request('r', { ifAvailable: true }, (lock) => h.root.set('got', lock !== null));
+			});
+		};"#);
+		let body = |who: &str| json!({ "#": { "scripts": [script] }, "who": who, "say": { "#": { "control": true } }, "hold": { "#": { "control": true } }, "try": { "#": { "control": true } } });
+		let one = setup(body("one"), options.clone()).page;
+		let two = setup(body("two"), options.clone()).page;
+		let elsewhere = {
+			let url = Url::parse("https://other.example/").unwrap();
+			Page::new(parse_resource(&body("elsewhere").to_string(), &url).unwrap(), url, Rc::new(V8RealmHost::new()), options.clone())
+		};
+		one.start_scripts().await;
+		two.start_scripts().await;
+		elsewhere.start_scripts().await;
+		one.use_control("/say", None).await.unwrap();
+		until(|| two.source("/heard").is_some()).await;
+		assert_eq!(two.source("/heard").unwrap(), json!({ "from": "one" }));
+		tokio::time::sleep(Duration::from_millis(50)).await;
+		assert!(elsewhere.source("/heard").is_none());
+		assert!(one.source("/heard").is_none());
+
+		one.use_control("/hold", None).await.unwrap();
+		until(|| one.source("/holding").is_some()).await;
+		two.use_control("/try", None).await.unwrap();
+		until(|| two.source("/got").is_some()).await;
+		assert_eq!(two.source("/got").unwrap(), false);
+		elsewhere.use_control("/try", None).await.unwrap();
+		until(|| elsewhere.source("/got").is_some()).await;
+		assert_eq!(elsewhere.source("/got").unwrap(), true);
+		one.destroy();
+		two.use_control("/try", None).await.unwrap();
+		until(|| two.source("/got") == Some(json!(true))).await;
+	});
+}

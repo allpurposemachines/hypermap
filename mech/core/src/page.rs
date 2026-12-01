@@ -24,6 +24,7 @@ use crate::json::is_primitive;
 use crate::pointer;
 use crate::realm::{RealmHandle, RealmHost};
 use crate::resource::{Capabilities, Resource};
+use crate::services::{ServiceClient, Services};
 use crate::sync::{apply_op, ops_for};
 use crate::tree::{ChangeKind, Key, Kind, NodeId, Tree};
 
@@ -38,11 +39,19 @@ pub struct PageOptions {
 	pub activation_timeout: Duration,
 	/// How long a realm gets to run abort handlers before it's destroyed.
 	pub stop_grace: Duration,
+	/// Locks and broadcast channels for scripts; pages sharing them share
+	/// them by origin.
+	pub services: Rc<Services>,
 }
 
 impl Default for PageOptions {
 	fn default() -> Self {
-		PageOptions { event_timeout: Duration::from_secs(5), activation_timeout: Duration::from_secs(5), stop_grace: Duration::from_secs(1) }
+		PageOptions {
+			event_timeout: Duration::from_secs(5),
+			activation_timeout: Duration::from_secs(5),
+			stop_grace: Duration::from_secs(1),
+			services: Rc::new(Services::default()),
+		}
 	}
 }
 
@@ -55,6 +64,8 @@ struct Realm {
 	retired: bool,
 	/// None while loading, then whether the script loaded.
 	loaded: watch::Sender<Option<std::result::Result<(), Error>>>,
+	/// Its locks and channels, released when it's dropped.
+	services: ServiceClient,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -418,6 +429,10 @@ impl Page {
 			origins.push(origin_of(url));
 		}
 		let channel = self.host.create(url, &origins)?;
+		let sender = channel.sender();
+		let services = self.options.services.connect(origin_of(&self.url), Box::new(move |message| {
+			let _ = sender.send(message);
+		}));
 		let (handle, mut from_realm) = channel.split();
 		handle.send(json!({ "type": "load", "url": url.as_str() }));
 		let id = {
@@ -427,7 +442,7 @@ impl Page {
 			let (loaded, _) = watch::channel(None);
 			state.realms.insert(
 				id,
-				Realm { url: url.clone(), handle: Some(handle), instances: HashSet::new(), stopping: HashSet::new(), starting: 0, retired: false, loaded },
+				Realm { url: url.clone(), handle: Some(handle), instances: HashSet::new(), stopping: HashSet::new(), starting: 0, retired: false, loaded, services },
 			);
 			state.realm_by_url.insert(url.clone(), id);
 			id
@@ -452,6 +467,9 @@ impl Page {
 	// port and send anything. A realm may only speak for its own instances
 	// and answer its own events.
 	fn receive(&self, realm: u64, message: Value) {
+		if self.state.borrow().realms.get(&realm).is_some_and(|r| r.services.receive(&message)) {
+			return;
+		}
 		let Some(kind) = message.get("type").and_then(Value::as_str) else { return };
 		let id = message.get("id").and_then(Value::as_u64);
 		let instance = id.filter(|id| self.state.borrow().instances.get(id).is_some_and(|i| i.realm == Some(realm) && !i.stopped));

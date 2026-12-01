@@ -1,0 +1,278 @@
+// The APIs the user agent provides to scripts over the port (#37):
+// navigator.locks and BroadcastChannel, scoped to the resource's origin and
+// shared by every page of that origin open in the user agent. Real sandbox
+// runtimes in process, each with its own global object.
+import { describe, expect, it, vi } from 'vitest';
+import { Hypermap, HypermapNode } from '../src/index.js';
+import { setUrl } from '../src/hypermap.js';
+import { ScriptHost } from '../src/scripts.js';
+import { ScriptServices } from '../src/services.js';
+import { connect } from '../src/sandbox/runtime.js';
+import { jsonPort } from './ports.js';
+
+const until = (check, timeout = 2000) => vi.waitFor(() => {
+	if (!check()) {
+		throw new Error('Not yet');
+	}
+}, { timeout, interval: 5 });
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+// A page: a Hypermap at url running one script, given the realm's global.
+const page = async (services, url, start, { scriptURL = 'https://service.example/s.js' } = {}) => {
+	const hypermap = new Hypermap(HypermapNode.from({ '#': { scripts: [scriptURL] } }));
+	setUrl(hypermap, url);
+	const realms = [];
+	const host = new ScriptHost(hypermap, {
+		services,
+		createRealm: async () => {
+			const { port1, port2 } = new MessageChannel();
+			const global = { DOMException, EventTarget, Event, MessageEvent };
+			connect(jsonPort(port2), { global, importModule: async () => ({ start: (h, options) => start(global, h, options) }) });
+			const realm = { global, port: port2, destroyed: false };
+			realms.push(realm);
+			return {
+				port: jsonPort(port1),
+				destroy: () => {
+					realm.destroyed = true;
+					port1.close();
+					port2.close();
+				},
+			};
+		},
+	});
+	await host.start();
+	return { hypermap, host, realms, root: hypermap.root };
+};
+
+const origin = (path = '') => `https://service.example/${path}`;
+
+describe('navigator.locks', () => {
+	it('is installed with the Web Locks shape', async () => {
+		let seen;
+		await page(new ScriptServices(), origin(), (g) => {
+			seen = [typeof g.navigator.locks.request, typeof g.navigator.locks.query, typeof g.LockManager, typeof g.Lock];
+		});
+		expect(seen).toEqual(['function', 'function', 'function', 'function']);
+	});
+
+	it('runs the callback with the lock, resolves with its result, and releases it when it settles', async () => {
+		const services = new ScriptServices();
+		const log = [];
+		await page(services, origin(), async (g) => {
+			const first = g.navigator.locks.request('r', async (lock) => {
+				log.push(`first ${lock.name} ${lock.mode}`);
+				await tick();
+				log.push('first done');
+				return 1;
+			});
+			const second = g.navigator.locks.request('r', () => {
+				log.push('second');
+				return 2;
+			});
+			log.push(await first, await second);
+		});
+		await until(() => log.length === 5);
+		expect(log).toEqual(['first r exclusive', 'first done', 'second', 1, 2]);
+	});
+
+	it('are exclusive across pages of the same origin, but not across origins', async () => {
+		const services = new ScriptServices();
+		const log = [];
+		let releaseA;
+		await page(services, origin('a'), (g) => g.navigator.locks.request('r', () => {
+			log.push('a');
+			return new Promise((resolve) => { releaseA = resolve; });
+		}));
+		await until(() => log.includes('a'));
+		await page(services, origin('b'), (g) => g.navigator.locks.request('r', () => log.push('same origin')));
+		await page(services, 'https://other.example/', (g) => g.navigator.locks.request('r', () => log.push('other origin')));
+		await until(() => log.includes('other origin'));
+		expect(log).toEqual(['a', 'other origin']);
+		releaseA();
+		await until(() => log.includes('same origin'));
+	});
+
+	it('shares shared locks, and queues exclusive ones behind them in order', async () => {
+		const services = new ScriptServices();
+		const log = [];
+		const holds = [];
+		await page(services, origin(), (g) => {
+			const hold = (name) => () => new Promise((resolve) => { log.push(name); holds.push(resolve); });
+			g.navigator.locks.request('r', { mode: 'shared' }, hold('s1'));
+			g.navigator.locks.request('r', { mode: 'shared' }, hold('s2'));
+			g.navigator.locks.request('r', hold('x'));
+			g.navigator.locks.request('r', { mode: 'shared' }, hold('s3'));
+		});
+		await until(() => log.length === 2);
+		await tick();
+		expect(log).toEqual(['s1', 's2']);
+		holds.splice(0).forEach((release) => release());
+		await until(() => log.length === 3);
+		expect(log.at(-1)).toBe('x');
+		holds.splice(0).forEach((release) => release());
+		await until(() => log.length === 4);
+	});
+
+	it('gives null with ifAvailable when the lock is held', async () => {
+		const services = new ScriptServices();
+		let result;
+		await page(services, origin(), async (g) => {
+			let release;
+			g.navigator.locks.request('r', () => new Promise((resolve) => { release = resolve; }));
+			result = await g.navigator.locks.request('r', { ifAvailable: true }, (lock) => lock);
+			release();
+		});
+		await until(() => result !== undefined);
+		expect(result).toBe(null);
+	});
+
+	it('lets a request steal a held lock, rejecting the holder with AbortError', async () => {
+		const services = new ScriptServices();
+		const log = [];
+		await page(services, origin(), async (g) => {
+			const held = g.navigator.locks.request('r', () => new Promise(() => {}));
+			held.catch((error) => log.push(`holder ${error.name}`));
+			await tick();
+			await g.navigator.locks.request('r', { steal: true }, () => log.push('stole'));
+		});
+		await until(() => log.length === 2);
+		expect(log.sort()).toEqual(['holder AbortError', 'stole']);
+	});
+
+	it('abandons a pending request when its signal aborts', async () => {
+		const services = new ScriptServices();
+		const log = [];
+		await page(services, origin(), async (g) => {
+			let release;
+			g.navigator.locks.request('r', () => new Promise((resolve) => { release = resolve; }));
+			await tick();
+			const controller = new AbortController();
+			const waiting = g.navigator.locks.request('r', { signal: controller.signal }, () => log.push('ran'));
+			controller.abort();
+			await waiting.catch((error) => log.push(error.name));
+			release();
+			await g.navigator.locks.request('r', () => log.push('next'));
+		});
+		await until(() => log.length === 2);
+		expect(log).toEqual(['AbortError', 'next']);
+	});
+
+	it('checks its arguments as the Web Locks API does', async () => {
+		let errors;
+		await page(new ScriptServices(), origin(), async (g) => {
+			const name = (fn) => fn().then(() => 'ok', (error) => error.name);
+			errors = await Promise.all([
+				name(() => g.navigator.locks.request('-reserved', () => {})),
+				name(() => g.navigator.locks.request('r', { steal: true, ifAvailable: true }, () => {})),
+				name(() => g.navigator.locks.request('r', { steal: true, mode: 'shared' }, () => {})),
+				name(() => g.navigator.locks.request('r', { mode: 'nope' }, () => {})),
+				name(() => g.navigator.locks.request('r')),
+			]);
+		});
+		await until(() => errors);
+		expect(errors).toEqual(['NotSupportedError', 'NotSupportedError', 'NotSupportedError', 'TypeError', 'TypeError']);
+	});
+
+	it('reports held and pending locks for the origin', async () => {
+		const services = new ScriptServices();
+		let snapshot;
+		await page(services, origin(), async (g) => {
+			let release;
+			g.navigator.locks.request('r', () => new Promise((resolve) => { release = resolve; }));
+			g.navigator.locks.request('r', { mode: 'shared' }, () => {});
+			await tick();
+			snapshot = await g.navigator.locks.query();
+			release();
+		});
+		await until(() => snapshot);
+		expect(snapshot.held.map(({ name, mode }) => [name, mode])).toEqual([['r', 'exclusive']]);
+		expect(snapshot.pending.map(({ name, mode }) => [name, mode])).toEqual([['r', 'shared']]);
+		expect(typeof snapshot.held[0].clientId).toBe('string');
+	});
+
+	it('releases a realm\'s locks when its page goes away', async () => {
+		const services = new ScriptServices();
+		const log = [];
+		const first = await page(services, origin(), (g) => g.navigator.locks.request('r', () => {
+			log.push('held');
+			return new Promise(() => {});
+		}));
+		await until(() => log.includes('held'));
+		await page(services, origin(), (g) => g.navigator.locks.request('r', () => log.push('after')));
+		await tick();
+		expect(log).toEqual(['held']);
+		first.host.destroy();
+		await until(() => log.includes('after'));
+	});
+});
+
+describe('BroadcastChannel', () => {
+	it('delivers JSON messages to other channels of the same name and origin', async () => {
+		const services = new ScriptServices();
+		const received = { a: [], b: [], c: [], other: [] };
+		const listen = (key, name = 'news') => (g) => {
+			const channel = new g.BroadcastChannel(name);
+			channel.onmessage = (event) => received[key].push(event.data);
+			received[`${key}Channel`] = channel;
+		};
+		await page(services, origin('a'), listen('a'));
+		await page(services, origin('b'), listen('b'));
+		await page(services, 'https://other.example/', listen('other'));
+		await page(services, origin('c'), listen('c', 'elsewhere'));
+		received.aChannel.postMessage({ headline: 'hi', n: [1, null] });
+		await until(() => received.b.length === 1);
+		await tick();
+		expect(received.b).toEqual([{ headline: 'hi', n: [1, null] }]);
+		expect(received.a).toEqual([]);
+		expect(received.other).toEqual([]);
+		expect(received.c).toEqual([]);
+	});
+
+	it('reaches other channels in the same realm, and stops at close()', async () => {
+		const services = new ScriptServices();
+		const log = [];
+		await page(services, origin(), async (g) => {
+			const one = new g.BroadcastChannel('x');
+			const two = new g.BroadcastChannel('x');
+			two.addEventListener('message', (event) => log.push(event.data));
+			one.postMessage('first');
+			await tick();
+			two.close();
+			one.postMessage('second');
+			await tick();
+			log.push('done');
+			expect(() => two.postMessage('closed')).toThrow(expect.objectContaining({ name: 'InvalidStateError' }));
+			expect(one.name).toBe('x');
+		});
+		await until(() => log.includes('done'));
+		expect(log).toEqual(['first', 'done']);
+	});
+
+	it('refuses what JSON can\'t carry', async () => {
+		let name;
+		await page(new ScriptServices(), origin(), (g) => {
+			try {
+				new g.BroadcastChannel('x').postMessage({ when: new Date() });
+			} catch (error) {
+				name = error.name;
+			}
+		});
+		await until(() => name);
+		expect(name).toBe('DataCloneError');
+	});
+
+	it('closes a realm\'s channels when its page goes away', async () => {
+		const services = new ScriptServices();
+		const received = [];
+		const listener = await page(services, origin(), (g) => {
+			new g.BroadcastChannel('x').onmessage = (event) => received.push(event.data);
+		});
+		let sender;
+		await page(services, origin(), (g) => { sender = new g.BroadcastChannel('x'); });
+		listener.host.destroy();
+		sender.postMessage('after');
+		await tick();
+		expect(received).toEqual([]);
+	});
+});

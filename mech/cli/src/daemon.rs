@@ -29,6 +29,8 @@ struct Daemon {
 	tabs: RefCell<Vec<Tab>>,
 	http: Rc<Http>,
 	realms: Rc<V8RealmHost>,
+	// Shared by every tab, so scripts share locks and channels by origin.
+	options: PageOptions,
 	shutdown: Notify,
 }
 
@@ -42,7 +44,13 @@ async fn serve() -> std::io::Result<()> {
 	let _ = std::fs::remove_file(&path);
 	let listener = UnixListener::bind(&path)?;
 	std::fs::write(pid_path(), std::process::id().to_string())?;
-	let daemon = Rc::new(Daemon { tabs: RefCell::new(vec![]), http: Rc::new(Http::new()), realms: Rc::new(V8RealmHost::new()), shutdown: Notify::new() });
+	let daemon = Rc::new(Daemon {
+		tabs: RefCell::new(vec![]),
+		http: Rc::new(Http::new()),
+		realms: Rc::new(V8RealmHost::new()),
+		options: PageOptions::default(),
+		shutdown: Notify::new(),
+	});
 	loop {
 		tokio::select! {
 			accepted = listener.accept() => {
@@ -114,7 +122,7 @@ impl Daemon {
 	}
 
 	fn frame(&self) -> Rc<Frame> {
-		Frame::new(self.http.clone(), self.realms.clone(), PageOptions::default())
+		Frame::new(self.http.clone(), self.realms.clone(), self.options.clone())
 	}
 
 	async fn execute(&self, command: DaemonCommand) -> DaemonReply {

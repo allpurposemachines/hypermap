@@ -16,6 +16,7 @@ define("Event", event.Event);
 define("EventTarget", event.EventTarget);
 define("ErrorEvent", event.ErrorEvent);
 define("CustomEvent", event.CustomEvent);
+define("MessageEvent", event.MessageEvent);
 define("AbortController", abortSignal.AbortController);
 define("AbortSignal", abortSignal.AbortSignal);
 define("setTimeout", timers.setTimeout);

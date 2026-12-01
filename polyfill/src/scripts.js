@@ -7,6 +7,7 @@ import { addTap } from './observer.js';
 import { parsePointer } from './pointer.js';
 import { HypermapList, HypermapMap } from './nodes.js';
 import { describeError } from './sandbox/runtime.js';
+import { ScriptServices } from './services.js';
 import { Upstream } from './sync.js';
 
 // How long a sandbox gets to run its scripts' abort handlers before it's
@@ -66,7 +67,12 @@ export class ScriptHost {
 	#changes = null;
 	#destroyed = false;
 
-	constructor(hypermap, { createRealm, onError = () => {}, eventTimeout = 5000, activationTimeout = 5000 }) {
+	#services;
+
+	// services provides locks and broadcast channels; pages sharing one share
+	// them, by origin.
+	constructor(hypermap, { createRealm, services = new ScriptServices(), onError = () => {}, eventTimeout = 5000, activationTimeout = 5000 }) {
+		this.#services = services;
 		this.#hypermap = hypermap;
 		this.#createRealm = createRealm;
 		this.#onError = onError;
@@ -89,6 +95,11 @@ export class ScriptHost {
 		this.#destroyed = true;
 		this.#untap();
 		setHooks(this.#hypermap, { relay: null });
+		// The page is gone, so its locks and channels go at once, before the
+		// realms' abort handlers run.
+		for (const realm of this.#realms.values()) {
+			realm.services?.close();
+		}
 		for (const instance of [...this.#instances.values()]) {
 			this.#stop(instance);
 		}
@@ -156,6 +167,8 @@ export class ScriptHost {
 				destroy();
 				throw new DOMException('The scripts were stopped', 'AbortError');
 			}
+			const origin = this.#hypermap.url ? new URL(this.#hypermap.url).origin : 'null';
+			realm.services = this.#services.connect(origin, (message) => port.postMessage(message));
 			port.onmessage = (event) => this.#fromRealm(realm, event.data);
 			try {
 				await new Promise((resolve, reject) => {
@@ -165,6 +178,7 @@ export class ScriptHost {
 			} catch (error) {
 				// A script that can't load leaves nothing to keep.
 				realm.retired = true;
+				realm.services?.close();
 				destroy();
 				throw error;
 			}
@@ -179,6 +193,9 @@ export class ScriptHost {
 	// instances and answer its own events.
 	#fromRealm(realm, message) {
 		if (message === null || typeof message !== 'object') {
+			return;
+		}
+		if (realm.services?.receive(message)) {
 			return;
 		}
 		const candidate = this.#instances.get(message.id);
@@ -330,6 +347,7 @@ export class ScriptHost {
 		if (this.#realms.get(realm.url) === realm) {
 			this.#realms.delete(realm.url);
 		}
+		realm.services?.close();
 		realm.destroy?.();
 	}
 
