@@ -7,6 +7,7 @@ pub mod attributes;
 pub mod error;
 pub mod json;
 pub mod pointer;
+pub mod realm;
 pub mod resource;
 pub mod sync;
 pub mod tree;

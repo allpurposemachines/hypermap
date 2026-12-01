@@ -1,0 +1,23 @@
+[package]
+name = "mech_realm_v8"
+description = "Script realms for Mech as V8 isolates, running the HyperMap sandbox bundle over the realm protocol."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+mech_core = { path = "../core" }
+deno_core = "=0.413.0"
+deno_webidl = "=0.260.0"
+deno_web = "=0.291.0"
+deno_error = "=0.7.1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde_json.workspace = true
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+url.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "sync", "time", "macros", "rt-multi-thread"] }
+
+[build-dependencies]
+serde_json.workspace = true

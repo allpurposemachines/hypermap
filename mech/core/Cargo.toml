@@ -9,3 +9,4 @@ license.workspace = true
 indexmap.workspace = true
 serde_json.workspace = true
 url.workspace = true
+tokio = { version = "1", features = ["sync"] }
