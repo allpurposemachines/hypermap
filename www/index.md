@@ -23,7 +23,7 @@ A user agent for HyperMap. Runs as a Posix daemon with a CLI.
   </a>
 </div>
 
-## Browser support
+## In the browser
 
 HyperMap in today’s browsers. A polyfill any page can include, shaped as the
 interface browsers could one day provide natively. Services need nothing beyond

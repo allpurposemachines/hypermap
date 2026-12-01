@@ -29,9 +29,10 @@ A HyperMap response is JSON with a reserved `#` key that provides three things:
   execute in a sandbox. Pagination, streaming, retries, transformation — shipped
   by the server, always current. When the server updates its logic, every client
   picks it up automatically.
-- **A reactive data model.** HyperMap responses form a tree. When values change,
-  events bubble up — like the DOM, but for API data. Clients subscribe to
-  changes instead of polling.
+- **A reactive data model.** HyperMap responses form a tree with a small
+  DOM-like interface. Clients and scripts observe changes with mutation
+  observers instead of polling, and scripts respond to what the client does
+  through events — like the DOM, but for API data.
 
 ```json
 {

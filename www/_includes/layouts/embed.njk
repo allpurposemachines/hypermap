@@ -5,4 +5,11 @@ hideFooter: true
 
 <main class="embed-page">
 	<iframe class="embed-frame" src="{{ embed_src }}"></iframe>
+	<script>
+		// Pass deep links, such as /spec/#scripts, through to the embedded page.
+		if (location.hash) {
+			const frame = document.querySelector('.embed-frame');
+			frame.src = frame.getAttribute('src') + location.hash;
+		}
+	</script>
 </main>

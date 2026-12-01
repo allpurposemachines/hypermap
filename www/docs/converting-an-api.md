@@ -96,9 +96,9 @@ If you also serve HTML for people at the same URLs, choose by the `Accept` heade
 ## Mech
 
 There are two common ways to consume a REST API: manually hit HTTP endpoints and parse responses, or use a service-specific SDK.
-HyperMap introduces a third option: **mech**, a universal client for any HyperMap service.
-Mech is a POSIX daemon and CLI; in browsers, [`@hypermap/polyfill`](https://npmx.dev/package/@hypermap/polyfill) provides the same user agent as a JavaScript interface.
-We'll use the CLI here.
+HyperMap introduces a third option: a universal client, or *user agent*, that works with any HyperMap service.
+**Mech** is the native one, a POSIX daemon and CLI, and we'll use it here.
+In web pages, [`@hypermap/polyfill`](https://npmx.dev/package/@hypermap/polyfill) does the same job: see [Using HyperMap in a web page](/docs/in-a-web-page/).
 
 Start the daemon, then open your service:
 
@@ -158,6 +158,12 @@ The `#` key is reserved in HyperMap's JSON serialization. Its value is an attrib
 - **`href`** — a URL (absolute or relative). Its presence makes this object a control.
 - **`method`** — an HTTP method (defaults to `"GET"`).
 - **`scripts`** — an array of script URLs to load and execute.
+- **`rels`** — relation types, such as `next` or `preload`, that tell the user agent how to treat a control.
+- **`control`** — `true` makes an object a control without an `href`, for a script to handle.
+- **`capability`** — the authority to use this control. The user agent keeps it and presents it when the control is used.
+- **`children`** — attributes for child lists and values, which can't have a `#` key of their own.
+
+The [spec](/spec/#attributes-key) has the details.
 
 > Use trailing slashes on all routes in a HyperMap service — the rules for resolving relative URLs without one can catch you out.
 
@@ -262,27 +268,36 @@ Let's add a "dueAt" time to our todos and a script that counts how many tasks ar
 }
 ```
 
-Scripts are scoped to the `MapNode` that declares them.
-Inside a script, the `hypermap` global refers to the root Hypermap instance.
-You navigate the tree with `nodeFromPath()` and `.at()`, and update values with `.set()`:
+A script is an ES module whose default export is a function.
+The user agent calls it for each node that declares the script, with a `Hypermap` whose `root` is that node, and an `AbortSignal` that fires when the node goes away or the client leaves the resource.
+You navigate the tree with `.at()` and paths such as `hypermap.node('/todos/0')`, and change it by setting `.value` or calling `.set()`:
 
 ```javascript
 // /assets/overdue_checker.js
-setInterval(() => {
-  let counter = 0;
-  const now = new Date();
+export default (hypermap, { signal }) => {
+  const timer = setInterval(() => {
+    const now = new Date();
+    let overdue = 0;
 
-  hypermap.nodeFromPath(["todos"]).innerMap.forEach(todo => {
-    const completed = todo.at("completed").value;
-    const dueAt = new Date(todo.at("dueAt").value);
-    if (!completed && dueAt < now) {
-      counter += 1;
+    for (const todo of hypermap.root.at('todos').values()) {
+      const completed = todo.at('completed').value;
+      const dueAt = new Date(todo.at('dueAt').value);
+      if (!completed && dueAt < now) {
+        overdue += 1;
+      }
     }
-  });
 
-  hypermap.set("overdue", new HypermapShim.ValueNode(counter));
-}, 1000);
+    hypermap.root.at('overdue').value = overdue;
+  }, 1000);
+
+  signal.addEventListener('abort', () => clearInterval(timer));
+};
 ```
+
+A script can only see and change the node that declares it and everything below it, so it works the same wherever the node appears.
+It runs sandboxed, with no access to the client or its credentials, and its network requests are limited to the resource's origin and its own.
+Serve script files with `Access-Control-Allow-Origin: *`, like your resources.
+[Writing scripts](/docs/writing-scripts/) covers events, observers and the rest of the interface.
 
 When you're done, clean up:
 
