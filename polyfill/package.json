@@ -15,7 +15,7 @@
 		"test": "vitest run",
 		"test:node": "vitest run --project node",
 		"test:browsers": "vitest run --project chromium --project firefox --project webkit",
-		"bench": "vitest bench --run --project node"
+		"bench": "node bench/model.js"
 	},
 	"keywords": [
 		"hypermap",

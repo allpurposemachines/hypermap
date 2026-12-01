@@ -28,13 +28,73 @@ const report = (error) => {
 const flatten = (options) =>
 	typeof options === 'boolean' ? { capture: options } : (options ?? {});
 
-// Gives the event accessors that report our dispatch state rather than the
-// native one, which would always name the node the event is at.
+// Accessors that report our dispatch state rather than the native one,
+// which would always name the node the event is at. They're shared
+// functions reading per-event state, defined once on our own event classes
+// and copied onto other events when they're first dispatched.
+const stateOf = (event) => states.get(event);
+const nativeEvent = Event.prototype;
+const accessors = {
+	target: { get() { return stateOf(this)?.target ?? null; }, configurable: true },
+	srcElement: { get() { return stateOf(this)?.target ?? null; }, configurable: true },
+	currentTarget: { get() { return stateOf(this)?.currentTarget ?? null; }, configurable: true },
+	eventPhase: { get() { return stateOf(this)?.eventPhase ?? NONE; }, configurable: true },
+	composedPath: {
+		value() {
+			const state = stateOf(this);
+			return state?.dispatching ? [...state.path] : [];
+		},
+		configurable: true,
+	},
+	stopPropagation: {
+		value() {
+			const state = stateOf(this);
+			if (state) {
+				state.stop = true;
+			}
+			nativeEvent.stopPropagation.call(this);
+		},
+		configurable: true,
+	},
+	stopImmediatePropagation: {
+		value() {
+			const state = stateOf(this);
+			if (state) {
+				state.stop = true;
+				state.stopImmediate = true;
+			}
+			nativeEvent.stopImmediatePropagation.call(this);
+		},
+		configurable: true,
+	},
+	cancelBubble: {
+		get() { return stateOf(this)?.stop ?? false; },
+		set(value) {
+			const state = stateOf(this);
+			if (value && state) {
+				state.stop = true;
+			}
+		},
+		configurable: true,
+	},
+	preventDefault: {
+		value() {
+			if (!stateOf(this)?.passive) {
+				nativeEvent.preventDefault.call(this);
+			}
+		},
+		configurable: true,
+	},
+};
+
+const instrumented = new WeakSet();
+
 const instrument = (event) => {
-	if (states.has(event)) {
-		return states.get(event);
+	let state = states.get(event);
+	if (state) {
+		return state;
 	}
-	const state = {
+	state = {
 		target: null,
 		currentTarget: null,
 		eventPhase: NONE,
@@ -45,51 +105,9 @@ const instrument = (event) => {
 		dispatching: false,
 	};
 	states.set(event, state);
-	const nativePreventDefault = event.preventDefault;
-	const nativeStopPropagation = event.stopPropagation;
-	const nativeStopImmediatePropagation = event.stopImmediatePropagation;
-	Object.defineProperties(event, {
-		target: { get: () => state.target, configurable: true },
-		srcElement: { get: () => state.target, configurable: true },
-		currentTarget: { get: () => state.currentTarget, configurable: true },
-		eventPhase: { get: () => state.eventPhase, configurable: true },
-		composedPath: {
-			value: () => (state.dispatching ? [...state.path] : []),
-			configurable: true,
-		},
-		stopPropagation: {
-			value: () => {
-				state.stop = true;
-				nativeStopPropagation.call(event);
-			},
-			configurable: true,
-		},
-		stopImmediatePropagation: {
-			value: () => {
-				state.stop = true;
-				state.stopImmediate = true;
-				nativeStopImmediatePropagation.call(event);
-			},
-			configurable: true,
-		},
-		cancelBubble: {
-			get: () => state.stop,
-			set: (value) => {
-				if (value) {
-					state.stop = true;
-				}
-			},
-			configurable: true,
-		},
-		preventDefault: {
-			value: () => {
-				if (!state.passive) {
-					nativePreventDefault.call(event);
-				}
-			},
-			configurable: true,
-		},
-	});
+	if (!instrumented.has(Object.getPrototypeOf(event))) {
+		Object.defineProperties(event, accessors);
+	}
 	return state;
 };
 
@@ -220,6 +238,9 @@ export class HypermapUseEvent extends Event {
 	}
 }
 
+Object.defineProperties(HypermapUseEvent.prototype, accessors);
+instrumented.add(HypermapUseEvent.prototype);
+
 // Fired by Hypermap.input(): beforeinput (cancelable) before the value
 // changes, and input after it.
 export class HypermapInputEvent extends Event {
@@ -234,3 +255,6 @@ export class HypermapInputEvent extends Event {
 		return this.#value;
 	}
 }
+
+Object.defineProperties(HypermapInputEvent.prototype, accessors);
+instrumented.add(HypermapInputEvent.prototype);

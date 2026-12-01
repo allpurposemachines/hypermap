@@ -31,7 +31,6 @@ export default defineConfig({
 					name: 'node',
 					include: ['test/**/*.test.js'],
 					exclude: ['test/**/*.browser.test.js'],
-					benchmark: { include: ['bench/**/*.bench.js'] },
 				},
 			},
 			browser('chromium'),

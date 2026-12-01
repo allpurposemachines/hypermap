@@ -18,6 +18,7 @@ const emptyAttributes = Object.freeze({});
 
 // Internal access to private state, set from the classes' static blocks.
 let parentOf;
+let setIndex;
 let setParent;
 let ownerOf;
 let setOwnerOf;
@@ -64,7 +65,7 @@ const detach = (child) => {
 	if (parent instanceof HypermapMap) {
 		parent.delete(child.key);
 	} else if (parent instanceof HypermapList) {
-		parent.delete(listChildren(parent).indexOf(child));
+		parent.delete(child.key);
 	}
 };
 
@@ -79,6 +80,8 @@ export class HypermapNode extends HypermapEventTarget {
 	#parent = null;
 	#owner = null;
 	#attributes = emptyAttributes;
+	// The index in a parent list, kept up to date by the list.
+	#index = -1;
 
 	constructor() {
 		super();
@@ -89,6 +92,9 @@ export class HypermapNode extends HypermapEventTarget {
 
 	static {
 		parentOf = (node) => node.#parent;
+		setIndex = (node, index) => {
+			node.#index = index;
+		};
 		setParent = (node, parent) => {
 			node.#parent = parent;
 		};
@@ -127,7 +133,7 @@ export class HypermapNode extends HypermapEventTarget {
 			return mapKeyOf(this);
 		}
 		if (parent instanceof HypermapList) {
-			return listChildren(parent).indexOf(this);
+			return this.#index;
 		}
 		return null;
 	}
@@ -312,24 +318,26 @@ export class HypermapList extends HypermapNode {
 		if (this.#children[index] === child) {
 			return this;
 		}
-		const ownIndex = parentOf(child) === this ? this.#children.indexOf(child) : -1;
+		const ownIndex = parentOf(child) === this ? child.key : -1;
 		checkIndex(index, this.#children.length - (ownIndex === -1 ? 1 : 2));
 		detach(child);
 		const old = this.#children[index];
 		setParent(old, null);
 		this.#children[index] = child;
 		setParent(child, this);
+		setIndex(child, index);
 		queue({ type: 'children', target: this, key: index, addedNodes: [child], removedNodes: [old] });
 		return this;
 	}
 
 	insert(index, value) {
 		const child = prepareChild(this, value);
-		const ownIndex = parentOf(child) === this ? this.#children.indexOf(child) : -1;
+		const ownIndex = parentOf(child) === this ? child.key : -1;
 		checkIndex(index, this.#children.length - (ownIndex === -1 ? 0 : 1));
 		detach(child);
 		this.#children.splice(index, 0, child);
 		setParent(child, this);
+		this.#reindex(index);
 		queue({ type: 'children', target: this, key: index, addedNodes: [child] });
 		return this;
 	}
@@ -354,6 +362,7 @@ export class HypermapList extends HypermapNode {
 		checkIndex(index, this.#children.length - 1);
 		const [old] = this.#children.splice(index, 1);
 		setParent(old, null);
+		this.#reindex(index);
 		queue({ type: 'children', target: this, key: index, removedNodes: [old] });
 		return this;
 	}
@@ -372,6 +381,13 @@ export class HypermapList extends HypermapNode {
 
 	forEach(callback, thisArg) {
 		this.#children.forEach((node, index) => callback.call(thisArg, node, index, this));
+	}
+
+	#reindex(from) {
+		const children = this.#children;
+		for (let i = from; i < children.length; i++) {
+			setIndex(children[i], i);
+		}
 	}
 
 	[Symbol.iterator]() {
@@ -426,7 +442,7 @@ export const build = (json, onAttributes) => {
 			const children = listChildren(node);
 			for (const item of source) {
 				const child = makeNode(item);
-				children.push(child);
+				setIndex(child, children.push(child) - 1);
 				setParent(child, node);
 				if (!(child instanceof HypermapValue)) {
 					stack.push([child, item]);
@@ -640,7 +656,7 @@ export const decode = (encoded) => {
 			const children = listChildren(node);
 			for (const item of source[2]) {
 				const child = decodeOne(item);
-				children.push(child);
+				setIndex(child, children.push(child) - 1);
 				setParent(child, node);
 				stack.push([child, item]);
 			}
