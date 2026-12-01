@@ -5,6 +5,7 @@
 
 pub mod attributes;
 pub mod error;
+pub mod page;
 pub mod json;
 pub mod pointer;
 pub mod realm;

@@ -2,11 +2,11 @@
 //! Operations from a realm are untrusted and applied relative to the
 //! instance's node, so they can't reach outside its subtree.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
 use crate::json::as_integer;
-use crate::tree::{Key, Kind, NodeId, Tree};
+use crate::tree::{Change, ChangeKind, Key, Kind, NodeId, Tree};
 
 fn malformed() -> Error {
 	Error::type_error("Malformed sync operation")
@@ -64,8 +64,14 @@ fn place_new(tree: &mut Tree, parent: NodeId, mode: &str, key: &Value, encoded: 
 }
 
 /// Applies one operation from a replica of the subtree at `root`. Either it
-/// applies completely, or the tree is unchanged and it's an error.
+/// applies completely, or the tree (and its record of changes) is unchanged
+/// and it's an error.
 pub fn apply_op(tree: &mut Tree, root: NodeId, op: &Value) -> Result<()> {
+	let mark = tree.change_mark();
+	apply(tree, root, op).inspect_err(|_| tree.truncate_changes(mark))
+}
+
+fn apply(tree: &mut Tree, root: NodeId, op: &Value) -> Result<()> {
 	let field = |name: &str| op.get(name).unwrap_or(&Value::Null);
 	let path = || resolve(tree, root, field("p"));
 	match op.get("t").and_then(Value::as_str) {
@@ -118,4 +124,94 @@ pub fn apply_op(tree: &mut Tree, root: NodeId, op: &Value) -> Result<()> {
 		}
 		_ => Err(malformed()),
 	}
+}
+
+fn keys_json(keys: &[Key]) -> Value {
+	Value::Array(keys.iter().map(Key::to_json).collect())
+}
+
+/// The path of a change relative to node, if node is the change's node or
+/// one of its ancestors.
+fn relative(change: &Change, node: NodeId) -> Option<Value> {
+	let at = change.chain.iter().position(|id| *id == node)?;
+	Some(keys_json(&change.keys[at..]))
+}
+
+fn addition(path: Value, key: &Key, encoded: &Value, replaced: bool) -> Value {
+	match key {
+		Key::Name(name) => json!({ "t": "set", "p": path, "k": name, "n": encoded }),
+		Key::Index(index) if replaced => json!({ "t": "replace", "p": path, "i": index, "n": encoded }),
+		Key::Index(index) => json!({ "t": "insert", "p": path, "i": index, "n": encoded }),
+	}
+}
+
+fn removal(path: Value, key: &Key) -> Value {
+	match key {
+		Key::Name(name) => json!({ "t": "delete", "p": path, "k": name }),
+		Key::Index(index) => json!({ "t": "remove", "p": path, "i": index }),
+	}
+}
+
+fn mode(key: &Key, replaced: bool) -> &'static str {
+	match key {
+		Key::Name(_) => "set",
+		Key::Index(_) if replaced => "replace",
+		Key::Index(_) => "insert",
+	}
+}
+
+/// Turns recorded changes into operations for a replica of the subtree at
+/// node, with paths relative to it. A removal followed at once by the
+/// addition of the same node is a move, if both are in the subtree.
+pub fn ops_for(_tree: &Tree, changes: &[Change], node: NodeId) -> Vec<Value> {
+	let mut ops = vec![];
+	let mut i = 0;
+	while i < changes.len() {
+		let change = &changes[i];
+		i += 1;
+		match &change.kind {
+			ChangeKind::Value(value) => {
+				if let Some(p) = relative(change, node) {
+					ops.push(json!({ "t": "value", "p": p, "v": value }));
+				}
+			}
+			ChangeKind::Attribute { name, value } => {
+				if let Some(p) = relative(change, node) {
+					ops.push(match value {
+						Some(value) => json!({ "t": "attr", "p": p, "name": name, "v": value }),
+						None => json!({ "t": "attr", "p": p, "name": name, "remove": true }),
+					});
+				}
+			}
+			ChangeKind::Added { key, encoded, replaced, .. } => {
+				if let Some(p) = relative(change, node) {
+					ops.push(addition(p, key, encoded, *replaced));
+				}
+			}
+			ChangeKind::Removed { key, node: moved } => {
+				let from = relative(change, node);
+				let next = changes.get(i).filter(|next| matches!(&next.kind, ChangeKind::Added { node: added, .. } if added == moved));
+				let Some(next) = next else {
+					if let Some(p) = from {
+						ops.push(removal(p, key));
+					}
+					continue;
+				};
+				i += 1;
+				let ChangeKind::Added { key: to_key, encoded, replaced, .. } = &next.kind else { unreachable!() };
+				match (from, relative(next, node)) {
+					(Some(from), Some(to)) => ops.push(json!({
+						"t": "move",
+						"from": { "p": from, "k": key.to_json() },
+						"to": { "p": to, "k": to_key.to_json() },
+						"mode": mode(to_key, *replaced),
+					})),
+					(Some(from), None) => ops.push(removal(from, key)),
+					(None, Some(to)) => ops.push(addition(to, to_key, encoded, *replaced)),
+					(None, None) => {}
+				}
+			}
+		}
+	}
+	ops
 }

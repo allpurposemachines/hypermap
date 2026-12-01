@@ -66,11 +66,32 @@ struct Slot {
 	node: Option<Node>,
 }
 
+/// A change to the tree under its root, recorded for replicas.
+#[derive(Clone, Debug)]
+pub struct Change {
+	/// The changed node (for a value or attribute) or the parent (for a
+	/// child added or removed), with its ancestors, from the root down.
+	pub chain: Vec<NodeId>,
+	/// The keys from the root down to the last node in chain.
+	pub keys: Vec<Key>,
+	pub kind: ChangeKind,
+}
+
+#[derive(Clone, Debug)]
+pub enum ChangeKind {
+	Value(Value),
+	Attribute { name: String, value: Option<Value> },
+	/// A child added at key, replacing whatever was there if replaced.
+	Added { key: Key, node: NodeId, encoded: Value, replaced: bool },
+	Removed { key: Key, node: NodeId },
+}
+
 #[derive(Debug)]
 pub struct Tree {
 	slots: Vec<Slot>,
 	free: Vec<u32>,
 	root: NodeId,
+	changes: Vec<Change>,
 }
 
 fn hierarchy(message: &str) -> Error {
@@ -90,7 +111,7 @@ impl Tree {
 	/// Builds a tree, calling on_attributes with every raw attributes object
 	/// and its node, which is how the user agent takes capabilities.
 	pub fn build(json: &Value, mut on_attributes: impl FnMut(&Tree, NodeId, &Map<String, Value>)) -> Result<Tree> {
-		let mut tree = Tree { slots: vec![], free: vec![], root: NodeId { index: 0, generation: 0 } };
+		let mut tree = Tree { slots: vec![], free: vec![], root: NodeId { index: u32::MAX, generation: 0 }, changes: vec![] };
 		let root = tree.create_built(json, &mut on_attributes)?;
 		tree.root = root;
 		Ok(tree)
@@ -450,6 +471,39 @@ impl Tree {
 		}
 	}
 
+	// -- Recording changes -------------------------------------------------------
+
+	fn record(&mut self, target: NodeId, kind: ChangeKind) {
+		if !self.is_attached(target) {
+			return;
+		}
+		let mut chain = self.ancestors(target);
+		chain.reverse();
+		let keys = self.path_from(self.root, target).unwrap_or_default();
+		self.changes.push(Change { chain, keys, kind });
+	}
+
+	fn record_added(&mut self, parent: NodeId, key: Key, node: NodeId, replaced: bool) {
+		if self.is_attached(parent) {
+			let encoded = self.encode(node);
+			self.record(parent, ChangeKind::Added { key, node, encoded, replaced });
+		}
+	}
+
+	/// Takes the changes recorded since the last call.
+	pub fn take_changes(&mut self) -> Vec<Change> {
+		std::mem::take(&mut self.changes)
+	}
+
+	/// How many changes are recorded, to undo the record of a failed step.
+	pub fn change_mark(&self) -> usize {
+		self.changes.len()
+	}
+
+	pub fn truncate_changes(&mut self, mark: usize) {
+		self.changes.truncate(mark);
+	}
+
 	// -- Changing --------------------------------------------------------------
 
 	pub fn set_value(&mut self, id: NodeId, value: Value) -> Result<()> {
@@ -459,6 +513,7 @@ impl Tree {
 		match &mut self.node_mut(id).content {
 			Content::Value(current) => {
 				*current = normalize(&value);
+				self.record(id, ChangeKind::Value(normalize(&value)));
 				Ok(())
 			}
 			_ => Err(Error::type_error("Only a value node has a value")),
@@ -468,12 +523,17 @@ impl Tree {
 	pub fn set_attribute(&mut self, id: NodeId, name: &str, value: Value) -> Result<()> {
 		attributes::check(name, &value)?;
 		self.node_mut(id).attributes.insert(name.into(), normalize(&value));
+		self.record(id, ChangeKind::Attribute { name: name.into(), value: Some(normalize(&value)) });
 		Ok(())
 	}
 
 	/// Removes an attribute, returning whether there was one.
 	pub fn remove_attribute(&mut self, id: NodeId, name: &str) -> bool {
-		self.node_mut(id).attributes.shift_remove(name).is_some()
+		let removed = self.node_mut(id).attributes.shift_remove(name).is_some();
+		if removed {
+			self.record(id, ChangeKind::Attribute { name: name.into(), value: None });
+		}
+		removed
 	}
 
 	fn check_insertable(&self, parent: NodeId, child: NodeId) -> Result<()> {
@@ -529,6 +589,7 @@ impl Tree {
 			self.node_mut(old).parent = None;
 			self.free(old);
 		}
+		self.record_added(map, Key::Name(key.into()), child, old.is_some());
 		Ok(())
 	}
 
@@ -541,6 +602,7 @@ impl Tree {
 		}
 		self.check_insertable(list, child)?;
 		self.attach_list(list, Some(index), child);
+		self.record_added(list, Key::Index(index), child, false);
 		Ok(())
 	}
 
@@ -559,12 +621,14 @@ impl Tree {
 		self.node_mut(child).parent = Some(list);
 		self.node_mut(old).parent = None;
 		self.free(old);
+		self.record_added(list, Key::Index(index), child, true);
 		Ok(())
 	}
 
 	/// Removes a child, keeping it: returns it, detached, with its position.
 	pub fn detach(&mut self, parent: NodeId, key: &Key) -> Result<(NodeId, usize)> {
 		let child = self.child(parent, key).ok_or_else(|| Error::range(format!("No child at {}", key.to_json())))?;
+		self.record(parent, ChangeKind::Removed { key: key.clone(), node: child });
 		let position = match &mut self.node_mut(parent).content {
 			Content::Map(entries) => {
 				let Key::Name(name) = key else { unreachable!() };
@@ -582,7 +646,8 @@ impl Tree {
 		Ok((child, position))
 	}
 
-	/// Puts back a node detach() took.
+	/// Puts back a node detach() took. It isn't recorded: undo the record
+	/// with truncate_changes().
 	pub fn restore(&mut self, parent: NodeId, key: &Key, position: usize, child: NodeId) {
 		match key {
 			Key::Name(name) => self.attach_map(parent, name.clone(), Some(position), child),
