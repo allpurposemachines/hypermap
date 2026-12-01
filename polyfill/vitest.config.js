@@ -2,12 +2,14 @@ import { defineConfig } from 'vitest/config';
 import { playwright } from '@vitest/browser-playwright';
 
 // Pure model tests run in Node too (fast feedback); everything runs in all
-// three browser engines. Files named *.browser.test.js need a real browser.
+// three browser engines. Files named *.browser.test.js need a real browser,
+// and *.node.test.js need Node (they read files).
 const browser = (name) => ({
 	extends: true,
 	test: {
 		name,
 		include: ['test/**/*.test.js'],
+		exclude: ['test/**/*.node.test.js'],
 		browser: {
 			enabled: true,
 			headless: true,

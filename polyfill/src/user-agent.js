@@ -4,6 +4,8 @@
 import { isPlainObject } from './attributes.js';
 import { discard, Hypermap, setActivation, setUrl } from './hypermap.js';
 import { build, HypermapMap } from './nodes.js';
+import { createIframeRealm } from './sandbox/frame.js';
+import { ScriptHost } from './scripts.js';
 
 const mediaType = 'application/vnd.hypermap+json';
 
@@ -76,6 +78,7 @@ export class HypermapFrame extends EventTarget {
 	#controller = null;
 	#capabilities = new WeakMap();
 	#closed = false;
+	#scripts = null;
 
 	constructor(token, agent) {
 		super();
@@ -142,6 +145,8 @@ export class HypermapFrame extends EventTarget {
 		}
 		this.#closed = true;
 		this.#controller?.abort();
+		this.#scripts?.destroy();
+		this.#scripts = null;
 		if (this.#hypermap) {
 			discard(this.#hypermap);
 		}
@@ -215,7 +220,25 @@ export class HypermapFrame extends EventTarget {
 		this.#capabilities = capabilities;
 		this.#status = response.status;
 		record(response.url);
+		this.#scripts?.destroy();
+		const scripts = new ScriptHost(hypermap, {
+			createRealm: (url, origins) => createIframeRealm(url, origins),
+			onError: (error) => this.#reportScriptError(error),
+		});
+		this.#scripts = scripts;
 		this.dispatchEvent(new Event('navigate'));
+		scripts.start().then(() => {
+			if (this.#scripts === scripts) {
+				this.dispatchEvent(new Event('load'));
+			}
+		});
+	}
+
+	#reportScriptError(error) {
+		const event = typeof ErrorEvent === 'function'
+			? new ErrorEvent('error', { error, message: error.message })
+			: Object.assign(new Event('error'), { error });
+		this.dispatchEvent(event);
 	}
 
 	async #activate(hypermap, control) {

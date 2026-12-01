@@ -72,7 +72,8 @@ describe('parsing and serialising', () => {
 	it('produces the view with JSON.stringify', () => {
 		assert(fc.property(arbitraries.document, (json) => {
 			const node = HypermapNode.from(json);
-			expect(JSON.parse(JSON.stringify(node))).toEqual(node.toJSON());
+			// Compared through JSON on both sides, since JSON has no -0.
+			expect(JSON.parse(JSON.stringify(node))).toEqual(JSON.parse(JSON.stringify(node.toJSON())));
 		}));
 	});
 

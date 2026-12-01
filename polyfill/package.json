@@ -11,6 +11,7 @@
 		"src"
 	],
 	"scripts": {
+		"build": "node scripts/build-sandbox.js",
 		"test": "vitest run",
 		"test:node": "vitest run --project node",
 		"test:browsers": "vitest run --project chromium --project firefox --project webkit",

@@ -1,0 +1,148 @@
+// Scripts in real sandboxed iframes, loaded from a service on another origin.
+import { describe, expect, it, vi } from 'vitest';
+import { HypermapUserAgent } from '../src/index.js';
+import { define, requests } from './service.js';
+
+const until = (check, timeout = 5000) => vi.waitFor(() => {
+	if (!check()) {
+		throw new Error('Not yet');
+	}
+}, { timeout, interval: 10 });
+
+const scriptURL = (source) => define({ type: 'text/javascript', body: source });
+
+const openWith = async (body) => {
+	const url = await define({ body });
+	return new HypermapUserAgent().open(url);
+};
+
+const sandboxes = () => document.querySelectorAll('iframe[data-hypermap-script]');
+
+describe('scripts in sandboxes', () => {
+	it('run with their node, and their writes reach the frame\'s tree', async () => {
+		const script = await scriptURL(`export default (hypermap) => {
+			hypermap.root.at('status').value = 'started';
+			hypermap.root.set('url', hypermap.url);
+		};`);
+		const frame = await openWith({ widget: { '#': { scripts: [script] }, status: 'waiting' } });
+		await until(() => frame.hypermap.node('/widget/status').value === 'started');
+		expect(frame.hypermap.node('/widget/url').value).toBe(frame.url);
+		frame.close();
+	});
+
+	it('are isolated from the embedding page and have an opaque origin', async () => {
+		const script = await scriptURL(`export default (hypermap) => {
+			const check = (fn) => { try { return String(fn()); } catch (error) { return error.name; } };
+			hypermap.root.set('origin', String(self.origin));
+			hypermap.root.set('parentDocument', check(() => parent.document.title));
+			hypermap.root.set('localStorage', check(() => localStorage.length));
+			hypermap.root.set('cookie', check(() => document.cookie));
+		};`);
+		const frame = await openWith({ '#': { scripts: [script] } });
+		await until(() => frame.hypermap.node('/cookie'));
+		expect(frame.hypermap.root.toSource()).toMatchObject({
+			origin: 'null',
+			parentDocument: 'SecurityError',
+			localStorage: 'SecurityError',
+		});
+		// Chromium and Firefox throw; WebKit gives an empty string. Either way, no cookies.
+		expect(['SecurityError', '']).toContain(frame.hypermap.node('/cookie').value);
+		frame.close();
+	});
+
+	it('get a realm per script URL, shared by its instances but not with other scripts', async () => {
+		const writer = await scriptURL(`let count = 0;
+			export default (hypermap) => {
+				globalThis.shared = 'set by writer';
+				hypermap.root.set('instance', ++count);
+			};`);
+		const reader = await scriptURL(`export default (hypermap) => {
+			hypermap.root.set('shared', String(globalThis.shared));
+		};`);
+		const before = sandboxes().length;
+		const frame = await openWith({
+			a: { '#': { scripts: [writer] } },
+			b: { '#': { scripts: [writer] } },
+			c: { '#': { scripts: [reader] } },
+		});
+		await until(() => frame.hypermap.node('/a/instance') && frame.hypermap.node('/b/instance') && frame.hypermap.node('/c/shared'));
+		expect([frame.hypermap.node('/a/instance').value, frame.hypermap.node('/b/instance').value].sort()).toEqual([1, 2]);
+		expect(frame.hypermap.node('/c/shared').value).toBe('undefined');
+		expect(sandboxes().length - before).toBe(2);
+		frame.close();
+	});
+
+	it('make requests with Origin: null, no cookies and no referrer, limited to allowed origins', async () => {
+		const target = await define({ body: { ok: true } });
+		const script = await scriptURL(`export default async (hypermap) => {
+			const allowed = await fetch(hypermap.root.at('target').value).then((r) => r.status, (e) => e.name);
+			const blocked = await fetch(hypermap.root.at('elsewhere').value).then((r) => r.status, (e) => e.name);
+			hypermap.root.set('allowed', allowed);
+			hypermap.root.set('blocked', blocked);
+		};`);
+		const frame = await openWith({ '#': { scripts: [script] }, target, elsewhere: `${location.origin}/` });
+		await until(() => frame.hypermap.node('/blocked'), 8000);
+		expect(frame.hypermap.node('/allowed').value).toBe(200);
+		expect(frame.hypermap.node('/blocked').value).toBe('TypeError');
+		const [request] = await requests(target);
+		expect(request.headers.origin).toBe('null');
+		expect(request.headers.cookie).toBeUndefined();
+		expect(request.headers.referer).toBeUndefined();
+		frame.close();
+	});
+
+	it('can cancel and handle a client\'s use, and act through the user agent', async () => {
+		const action = await define({ body: { submitted: true } });
+		const script = await scriptURL(`export default (hypermap) => {
+			hypermap.root.at('guarded').addEventListener('use', (event) => event.preventDefault());
+			hypermap.root.at('local').addEventListener('use', () => hypermap.root.set('handled', true));
+			hypermap.root.at('go').addEventListener('use', () => {});
+		};`);
+		const frame = await openWith({
+			'#': { scripts: [script] },
+			guarded: { '#': { href: action } },
+			local: { '#': { control: true } },
+			go: { '#': { href: action } },
+		});
+		await new Promise((resolve) => frame.addEventListener('load', resolve, { once: true }));
+		const hypermap = frame.hypermap;
+		await hypermap.use('/guarded');
+		expect(frame.hypermap).toBe(hypermap);
+		await hypermap.use('/local');
+		await until(() => hypermap.node('/handled'));
+		await hypermap.use('/go');
+		expect(frame.hypermap.node('/submitted').value).toBe(true);
+		frame.close();
+	});
+
+	it('are stopped and their sandboxes removed on navigation and close', async () => {
+		const script = await scriptURL('export default () => {};');
+		const next = await define({ body: {} });
+		const mine = () => [...sandboxes()].filter((iframe) => iframe.dataset.hypermapScript === script);
+		const frame = await openWith({ '#': { scripts: [script] } });
+		await until(() => mine().length === 1);
+		await frame.navigate(next);
+		await until(() => mine().length === 0, 3000);
+		await frame.navigate(await define({ body: { '#': { scripts: [script] } } }));
+		await until(() => mine().length === 1);
+		frame.close();
+		await until(() => mine().length === 0, 3000);
+	});
+
+	it('report errors to the frame', async () => {
+		const broken = await scriptURL('export default () => { throw new Error("broken script"); };');
+		const frame = await openWith({ '#': { scripts: [broken] } });
+		const error = await new Promise((resolve) => frame.addEventListener('error', resolve, { once: true }));
+		expect(error.message).toContain('broken script');
+		frame.close();
+	});
+
+	it('need CORS on script files', async () => {
+		const script = await define({ type: 'text/javascript', body: 'export default () => {};', cors: false });
+		const frame = await openWith({ '#': { scripts: [script] } });
+		const error = await new Promise((resolve) => frame.addEventListener('error', resolve, { once: true }));
+		expect(error.message).toContain(script);
+		frame.close();
+	});
+});
+

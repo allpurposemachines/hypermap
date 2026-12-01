@@ -221,7 +221,7 @@ class Endpoint {
 	#untap;
 	outbox = [];
 
-	constructor(root, send, { schedule = queueMicrotask } = {}) {
+	constructor(root, send, { schedule = (task) => queueMicrotask(task) } = {}) {
 		this.#send = send;
 		this.#schedule = schedule;
 		this.#untap = addTap(root, (init, path) => this.tapped(init, path));
@@ -379,6 +379,27 @@ export class Replica extends Endpoint {
 				this.#pending.shift();
 			}
 		}
+	}
+
+	// Finds a node by a path in the upstream's terms, which don't include
+	// this replica's pending changes.
+	nodeAt(tokens) {
+		if (this.#pending.length === 0) {
+			try {
+				return resolve(this.#root, tokens);
+			} catch {
+				return null;
+			}
+		}
+		let node = null;
+		this.#rebase(() => {
+			try {
+				node = resolve(this.#root, tokens);
+			} catch {
+				node = null;
+			}
+		});
+		return node;
 	}
 
 	// Undoes pending changes, runs remote, then redoes them.

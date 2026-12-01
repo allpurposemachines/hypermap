@@ -1,0 +1,143 @@
+// The runtime inside a script sandbox: one realm per script URL, with an
+// instance of the script for every node that declares it. It talks to the
+// user agent over a single MessagePort.
+
+import { HypermapInputEvent, HypermapUseEvent } from '../events.js';
+import { discard, Hypermap, setHooks, setUrl } from '../hypermap.js';
+import { Replica } from '../sync.js';
+
+const errorFrom = ({ name, message }) => {
+	if (name === 'TypeError' || name === 'RangeError' || name === 'SyntaxError') {
+		return new globalThis[name](message);
+	}
+	return new DOMException(message, name);
+};
+
+export const describeError = (error) => ({
+	name: error?.name ?? 'Error',
+	message: String(error?.message ?? error),
+});
+
+export class SandboxRuntime {
+	#port;
+	#importModule;
+	#module = null;
+	#instances = new Map();
+	#acts = new Map();
+	#nextAct = 0;
+
+	constructor(port, { importModule }) {
+		this.#port = port;
+		this.#importModule = importModule;
+		port.onmessage = (event) => this.#receive(event.data);
+	}
+
+	#post(message) {
+		this.#port.postMessage(message);
+	}
+
+	#receive(message) {
+		switch (message?.type) {
+			case 'load':
+				return this.#load(message.url);
+			case 'start':
+				return this.#start(message);
+			case 'sync':
+				return this.#instances.get(message.id)?.replica.receive(message.items);
+			case 'stop':
+				return this.#stop(message.id);
+			case 'event':
+				return this.#event(message);
+			case 'act-result':
+				return this.#actResult(message);
+		}
+	}
+
+	async #load(url) {
+		try {
+			const module = await this.#importModule(url);
+			if (typeof module?.default !== 'function') {
+				throw new TypeError(`${url} has no default export function to run`);
+			}
+			this.#module = module;
+			this.#post({ type: 'loaded' });
+		} catch (error) {
+			this.#post({ type: 'loaded', error: describeError(error) });
+		}
+	}
+
+	#start({ id, snapshot, url }) {
+		const replica = new Replica(snapshot, (ops) => this.#post({ type: 'ops', id, ops }));
+		const hypermap = new Hypermap(replica.root);
+		setUrl(hypermap, url);
+		setHooks(hypermap, {
+			actor: {
+				input: (path, value) => this.#act(id, { action: 'input', path, value }),
+				use: (path, data) => this.#act(id, { action: 'use', path, data }),
+			},
+		});
+		const controller = new AbortController();
+		this.#instances.set(id, { replica, hypermap, controller });
+		try {
+			const result = this.#module.default(hypermap, { signal: controller.signal });
+			if (typeof result?.then === 'function') {
+				result.then(null, (error) => this.#report(id, error));
+			}
+		} catch (error) {
+			this.#report(id, error);
+		}
+		this.#post({ type: 'started', id });
+	}
+
+	#report(id, error) {
+		this.#post({ type: 'error', id, error: describeError(error) });
+	}
+
+	#stop(id) {
+		const instance = this.#instances.get(id);
+		if (!instance) {
+			this.#post({ type: 'stopped', id });
+			return;
+		}
+		this.#instances.delete(id);
+		instance.replica.close();
+		discard(instance.hypermap);
+		try {
+			instance.controller.abort();
+		} finally {
+			this.#post({ type: 'stopped', id });
+		}
+	}
+
+	#event({ id, eventId, path, kind, value }) {
+		const instance = this.#instances.get(id);
+		const node = instance?.replica.nodeAt(path);
+		let canceled = false;
+		if (node) {
+			const event = kind === 'use' ? new HypermapUseEvent() : new HypermapInputEvent(kind, { value });
+			canceled = !node.dispatchEvent(event);
+		}
+		this.#post({ type: 'event-result', eventId, canceled });
+	}
+
+	#act(id, request) {
+		const instance = this.#instances.get(id);
+		// The user agent must see this script's earlier writes first.
+		instance?.replica.flush();
+		const actId = this.#nextAct++;
+		return new Promise((resolve, reject) => {
+			this.#acts.set(actId, { resolve, reject });
+			this.#post({ type: 'act', id, actId, ...request });
+		});
+	}
+
+	#actResult({ actId, ok, value, error }) {
+		const act = this.#acts.get(actId);
+		this.#acts.delete(actId);
+		if (ok) {
+			act?.resolve(value);
+		} else {
+			act?.reject(errorFrom(error));
+		}
+	}
+}

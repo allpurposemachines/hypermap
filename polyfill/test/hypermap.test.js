@@ -88,7 +88,7 @@ describe('Hypermap.node()', () => {
 });
 
 describe('Hypermap.input()', () => {
-	it('fires beforeinput, changes the value, then fires input', () => {
+	it('fires beforeinput, changes the value, then fires input', async () => {
 		const hypermap = make({ form: { title: '' } });
 		const title = hypermap.node('/form/title');
 		const log = [];
@@ -98,44 +98,44 @@ describe('Hypermap.input()', () => {
 		hypermap.addEventListener('input', (event) => {
 			log.push(['input', event.target, event.value, title.value, event.cancelable]);
 		});
-		expect(hypermap.input('/form/title', 'Milk')).toBe(true);
+		await expect(hypermap.input('/form/title', 'Milk')).resolves.toBe(true);
 		expect(log).toEqual([
 			['beforeinput', title, 'Milk', '', true],
 			['input', title, 'Milk', 'Milk', false],
 		]);
 	});
 
-	it('uses HypermapInputEvent', () => {
+	it('uses HypermapInputEvent', async () => {
 		const hypermap = make({ v: 1 });
 		const events = [];
 		hypermap.addEventListener('beforeinput', (event) => events.push(event));
 		hypermap.addEventListener('input', (event) => events.push(event));
-		hypermap.input('/v', 2);
+		await hypermap.input('/v', 2);
 		expect(events.every((event) => event instanceof HypermapInputEvent)).toBe(true);
 	});
 
-	it('does not change the value when beforeinput is canceled', () => {
+	it('does not change the value when beforeinput is canceled', async () => {
 		const hypermap = make({ v: 1 });
 		const input = vi.fn();
 		hypermap.addEventListener('beforeinput', (event) => event.preventDefault());
 		hypermap.addEventListener('input', input);
-		expect(hypermap.input('/v', 2)).toBe(false);
+		await expect(hypermap.input('/v', 2)).resolves.toBe(false);
 		expect(hypermap.node('/v').value).toBe(1);
 		expect(input).not.toHaveBeenCalled();
 	});
 
-	it('accepts a node', () => {
+	it('accepts a node', async () => {
 		const hypermap = make({ v: 1 });
-		hypermap.input(hypermap.node('/v'), 2);
+		await hypermap.input(hypermap.node('/v'), 2);
 		expect(hypermap.node('/v').value).toBe(2);
 	});
 
-	it('throws for missing nodes, non-values and invalid values', () => {
+	it('rejects for missing nodes, non-values and invalid values', async () => {
 		const hypermap = make({ m: {}, v: 1 });
-		expect(() => hypermap.input('/missing', 1)).toThrow(expect.objectContaining({ name: 'NotFoundError' }));
-		expect(() => hypermap.input('/m', 1)).toThrow(TypeError);
-		expect(() => hypermap.input('/v', {})).toThrow(TypeError);
-		expect(() => hypermap.input(new HypermapValue(1), 2)).toThrow(expect.objectContaining({ name: 'NotFoundError' }));
+		await expect(hypermap.input('/missing', 1)).rejects.toMatchObject({ name: 'NotFoundError' });
+		await expect(hypermap.input('/m', 1)).rejects.toThrow(TypeError);
+		await expect(hypermap.input('/v', {})).rejects.toThrow(TypeError);
+		await expect(hypermap.input(new HypermapValue(1), 2)).rejects.toMatchObject({ name: 'NotFoundError' });
 	});
 
 	it('is not fired for script assignments', () => {
@@ -245,7 +245,7 @@ describe('Hypermap.use()', () => {
 		const { hypermap, activate } = withActivation({ c: { '#': { href: '/a' } } });
 		discard(hypermap);
 		await expect(hypermap.use('/c')).rejects.toMatchObject({ name: 'InvalidStateError' });
-		expect(() => hypermap.input('/c', 1)).toThrow(expect.objectContaining({ name: 'InvalidStateError' }));
+		await expect(hypermap.input('/c', 1)).rejects.toMatchObject({ name: 'InvalidStateError' });
 		expect(activate).not.toHaveBeenCalled();
 	});
 });
