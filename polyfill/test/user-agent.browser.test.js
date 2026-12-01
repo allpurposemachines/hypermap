@@ -287,3 +287,45 @@ describe('installing the globals', () => {
 		}
 	});
 });
+
+describe('resource hints', () => {
+	it('fetches preload and prefetch targets early, and uses the response when activated', async () => {
+		const preloaded = await define({ body: { preloaded: true } });
+		const prefetched = await define({ body: { prefetched: true } });
+		const { frame } = await open({
+			body: {
+				a: { '#': { href: preloaded, rels: ['preload'] } },
+				b: { '#': { href: prefetched, rels: ['prefetch'] } },
+			},
+		});
+		await vi.waitFor(async () => expect((await requests(preloaded)).length).toBe(1));
+		await vi.waitFor(async () => expect((await requests(prefetched)).length).toBe(1));
+		await frame.hypermap.use('/a');
+		expect(frame.hypermap.node('/preloaded').value).toBe(true);
+		expect((await requests(preloaded)).length).toBe(1);
+	});
+
+	it('does not fetch early for other methods, other rels or with form data', async () => {
+		const posted = await define({ body: {} });
+		const next = await define({ body: {} });
+		const { frame } = await open({
+			body: {
+				a: { '#': { href: posted, method: 'POST', rels: ['preload'] } },
+				b: { '#': { href: next, rels: ['next'] } },
+			},
+		});
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(await requests(posted)).toEqual([]);
+		expect(await requests(next)).toEqual([]);
+		frame.close();
+	});
+
+	it('adds preconnect hints to the document, and removes them on navigation', async () => {
+		const { frame } = await open({ body: { a: { '#': { href: 'https://preconnect.example/x', rels: ['preconnect'] } } } });
+		const links = () => [...document.querySelectorAll('link[rel="preconnect"][data-hypermap-hint]')].map((l) => l.href);
+		expect(links()).toContain('https://preconnect.example/');
+		await frame.navigate(await define({ body: {} }));
+		expect(links()).not.toContain('https://preconnect.example/');
+		frame.close();
+	});
+});

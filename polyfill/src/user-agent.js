@@ -3,7 +3,7 @@
 
 import { isPlainObject } from './attributes.js';
 import { discard, Hypermap, setActivation, setUrl } from './hypermap.js';
-import { build, HypermapMap } from './nodes.js';
+import { build, HypermapList, HypermapMap, isControl } from './nodes.js';
 import { createIframeRealm } from './sandbox/frame.js';
 import { ScriptHost } from './scripts.js';
 
@@ -15,6 +15,14 @@ const isHypermapResponse = (response) =>
 	(response.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase() === mediaType;
 
 const invalidState = (message) => new DOMException(message, 'InvalidStateError');
+
+// No credentials, no referrer: HyperMap has no ambient authority (#33).
+const requestOptions = {
+	credentials: 'omit',
+	referrerPolicy: 'no-referrer',
+	mode: 'cors',
+	redirect: 'follow',
+};
 
 // A capability is a string (the default profile) or { profile, token }.
 const readCapability = (value) => {
@@ -79,6 +87,11 @@ export class HypermapFrame extends EventTarget {
 	#capabilities = new WeakMap();
 	#closed = false;
 	#scripts = null;
+	// Resource hints for the current resource: early fetches by URL, and
+	// preconnect links in the embedding document.
+	#hints = new Map();
+	#hintLinks = [];
+	#hintController = null;
 
 	constructor(token, agent) {
 		super();
@@ -147,6 +160,7 @@ export class HypermapFrame extends EventTarget {
 		this.#controller?.abort();
 		this.#scripts?.destroy();
 		this.#scripts = null;
+		this.#clearHints();
 		if (this.#hypermap) {
 			discard(this.#hypermap);
 		}
@@ -179,16 +193,12 @@ export class HypermapFrame extends EventTarget {
 		this.#controller = controller;
 		const { signal } = controller;
 
-		const response = await fetch(url, {
-			method,
-			body,
-			headers: { Accept: mediaType, ...headers },
-			credentials: 'omit',
-			referrerPolicy: 'no-referrer',
-			mode: 'cors',
-			redirect: 'follow',
-			signal,
-		});
+		const hinted = method === 'GET' && body === undefined && Object.keys(headers).length === 0
+			? this.#hints.get(url.href)
+			: undefined;
+		this.#hints.delete(url.href);
+		const response = (hinted && await hinted.catch(() => null))
+			?? await fetch(url, { method, body, headers: { Accept: mediaType, ...headers }, ...requestOptions, signal });
 		if (response.status === 204 || response.status === 205) {
 			return;
 		}
@@ -220,6 +230,7 @@ export class HypermapFrame extends EventTarget {
 		this.#capabilities = capabilities;
 		this.#status = response.status;
 		record(response.url);
+		this.#startHints(hypermap);
 		this.#scripts?.destroy();
 		const scripts = new ScriptHost(hypermap, {
 			createRealm: (url, origins) => createIframeRealm(url, origins),
@@ -232,6 +243,62 @@ export class HypermapFrame extends EventTarget {
 				this.dispatchEvent(new Event('load'));
 			}
 		});
+	}
+
+	// prefetch, preload and preconnect: hints, so ignoring them only changes
+	// performance. Only GET controls without form data are fetched early,
+	// since their URL is the one activation will request.
+	#startHints(hypermap) {
+		this.#clearHints();
+		const controller = new AbortController();
+		this.#hintController = controller;
+		const stack = [hypermap.root];
+		while (stack.length > 0) {
+			const node = stack.pop();
+			if (node instanceof HypermapMap) {
+				stack.push(...node.values());
+				const rels = node.getAttribute('rels');
+				if (isControl(node) && Array.isArray(rels) && node.hasAttribute('href')) {
+					this.#hint(node, rels, hypermap.url, controller.signal);
+				}
+			} else if (node instanceof HypermapList) {
+				stack.push(...node);
+			}
+		}
+	}
+
+	#hint(control, rels, base, signal) {
+		let url;
+		try {
+			url = new URL(control.getAttribute('href'), base);
+		} catch {
+			return;
+		}
+		const isGet = (control.getAttribute('method') ?? 'GET') === 'GET';
+		const early = rels.includes('preload') ? 'high' : rels.includes('prefetch') ? 'low' : null;
+		if (early && isGet && control.size === 0 && !this.#hints.has(url.href)) {
+			const response = fetch(url, { headers: { Accept: mediaType }, ...requestOptions, priority: early === 'low' ? 'low' : 'auto', signal });
+			response.catch(() => {});
+			this.#hints.set(url.href, response);
+		}
+		if (rels.includes('preconnect') && globalThis.document?.head) {
+			const link = globalThis.document.createElement('link');
+			link.rel = 'preconnect';
+			link.href = url.origin;
+			link.dataset.hypermapHint = '';
+			globalThis.document.head.append(link);
+			this.#hintLinks.push(link);
+		}
+	}
+
+	#clearHints() {
+		this.#hintController?.abort();
+		this.#hintController = null;
+		this.#hints.clear();
+		for (const link of this.#hintLinks) {
+			link.remove();
+		}
+		this.#hintLinks = [];
 	}
 
 	#reportScriptError(error) {
