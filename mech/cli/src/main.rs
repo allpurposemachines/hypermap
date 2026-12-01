@@ -1,292 +1,215 @@
-// mech - CLI client for interacting with HyperMap resources
-//
-// This is the lightweight client binary. It communicates with the mechd daemon
-// over a Unix socket using the varlink protocol (JSON + null-byte framing).
+//! mech: a native HyperMap user agent. The client sends commands to the
+//! daemon (`mech daemon`, started by `mech start`) over a Unix socket.
 
-use clap::{Parser, Subcommand};
 use std::collections::HashMap;
 use std::io::{IsTerminal, Read};
 use std::os::unix::net::UnixStream;
-use std::process::Command;
+use std::os::unix::process::CommandExt;
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
-use mech_cli::{cleanup, socket_path, write_message, DaemonCommand, DaemonReply};
-
-#[cfg(test)]
-use mech_cli::format_hypermap_styled;
+use clap::{Parser, Subcommand};
+use mech::{DaemonCommand, DaemonReply, cleanup, parse_target, socket_path, write_message};
 
 #[derive(Parser)]
-#[command(name = "mech", about = "CLI for interacting with HyperMap resources")]
+#[command(name = "mech", version, about = "Browse and use HyperMap resources")]
 struct Cli {
-    #[command(subcommand)]
-    command: Commands,
+	#[command(subcommand)]
+	command: Commands,
 }
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Start the daemon
-    Start {
-        /// Run in foreground (don't daemonize)
-        #[arg(short, long)]
-        foreground: bool,
-    },
-    /// Stop the daemon
-    Stop,
-    /// Open a URL in a new tab
-    Open {
-        /// URL to open
-        url: String,
-        /// Optional name for the tab
-        #[arg(short, long)]
-        name: Option<String>,
-    },
-    /// Show tab contents, optionally at a specific path
-    Show {
-        /// Tab reference with optional path (e.g., "1", "stocks", "1:nav/home")
-        #[arg(value_name = "TAB[:PATH]")]
-        target: String,
-    },
-    /// Set a value at a path (input without triggering control)
-    Set {
-        /// Tab and path (e.g., "1:market/ibm/submitOrder/quantity")
-        #[arg(value_name = "TAB:PATH")]
-        target: String,
-        /// Value to set
-        #[arg(value_name = "VALUE")]
-        value: String,
-    },
-    /// Use a control at a path
-    Use {
-        /// Tab and path (e.g., "1:nav/home", "stocks:submit")
-        #[arg(value_name = "TAB:PATH")]
-        target: String,
-        /// Form data as key=value pairs
-        #[arg(value_name = "KEY=VALUE")]
-        data: Vec<String>,
-    },
-    /// Fork a tab (create a copy)
-    Fork {
-        /// Tab to fork (e.g., "1", "stocks")
-        #[arg(value_name = "TAB")]
-        tab: String,
-        /// Optional name for the new tab
-        #[arg(short, long)]
-        name: Option<String>,
-    },
-    /// Close a tab
-    Close {
-        /// Tab reference (index or name)
-        #[arg(value_name = "TAB")]
-        tab: String,
-    },
-    /// Name or rename a tab
-    Name {
-        /// Tab reference (index or current name)
-        #[arg(value_name = "TAB")]
-        tab: String,
-        /// New name for the tab
-        #[arg(value_name = "NAME")]
-        name: String,
-    },
-    /// List all open tabs
-    Tabs,
+	/// Start the daemon
+	Start {
+		/// Run in the foreground
+		#[arg(short, long)]
+		foreground: bool,
+	},
+	/// Stop the daemon
+	Stop,
+	/// Run the daemon in this process (what start runs)
+	#[command(hide = true)]
+	Daemon,
+	/// Open a URL in a new tab
+	Open {
+		url: String,
+		/// A name for the tab
+		#[arg(short, long)]
+		name: Option<String>,
+	},
+	/// Show a tab, or the node at a path in it
+	Show {
+		#[arg(value_name = "TAB[:PATH]")]
+		target: String,
+	},
+	/// Set a value, as the client typing it, without using a control
+	Set {
+		#[arg(value_name = "TAB:PATH")]
+		target: String,
+		value: String,
+	},
+	/// Use a control, with form data as key=value pairs
+	Use {
+		#[arg(value_name = "TAB:PATH")]
+		target: String,
+		#[arg(value_name = "KEY=VALUE")]
+		data: Vec<String>,
+	},
+	/// Go back in a tab's history
+	Back {
+		#[arg(value_name = "TAB")]
+		tab: String,
+	},
+	/// Go forward in a tab's history
+	Forward {
+		#[arg(value_name = "TAB")]
+		tab: String,
+	},
+	/// Copy a tab, with its state
+	Fork {
+		#[arg(value_name = "TAB")]
+		tab: String,
+		#[arg(short, long)]
+		name: Option<String>,
+	},
+	/// Close a tab
+	Close {
+		#[arg(value_name = "TAB")]
+		tab: String,
+	},
+	/// Name or rename a tab
+	Name {
+		#[arg(value_name = "TAB")]
+		tab: String,
+		name: String,
+	},
+	/// List open tabs
+	Tabs,
 }
 
 fn main() {
-    let cli = Cli::parse();
-
-    match cli.command {
-        Commands::Start { foreground } => start_daemon(foreground),
-        Commands::Stop => stop_daemon(),
-        Commands::Open { url, name } => {
-            send_command(&DaemonCommand::Open { url, name });
-        }
-        Commands::Show { target } => {
-            let (tab, path) = parse_target(&target);
-            let color = std::io::stdout().is_terminal();
-            send_command(&DaemonCommand::Show { tab, path, color });
-        }
-        Commands::Set { target, value } => {
-            let (tab, path) = parse_target(&target);
-            let Some(path) = path else {
-                eprintln!("error: set requires a path (e.g., \"{}:path/to/field\")", tab);
-                std::process::exit(1);
-            };
-            send_command(&DaemonCommand::Set { tab, path, value });
-        }
-        Commands::Use { target, data } => {
-            let (tab, path) = parse_target(&target);
-            let Some(path) = path else {
-                eprintln!("error: use requires a path (e.g., \"{}:path/to/control\")", tab);
-                std::process::exit(1);
-            };
-            let data: HashMap<String, String> = data
-                .iter()
-                .filter_map(|s| {
-                    let mut split = s.splitn(2, '=');
-                    Some((split.next()?.to_string(), split.next()?.to_string()))
-                })
-                .collect();
-            send_command(&DaemonCommand::Use { tab, path, data });
-        }
-        Commands::Fork { tab, name } => {
-            send_command(&DaemonCommand::Fork { tab, name });
-        }
-        Commands::Close { tab } => {
-            send_command(&DaemonCommand::Close { tab });
-        }
-        Commands::Name { tab, name } => {
-            send_command(&DaemonCommand::Name { tab, name });
-        }
-        Commands::Tabs => {
-            send_command(&DaemonCommand::Tabs);
-        }
-    }
+	let cli = Cli::parse();
+	match cli.command {
+		Commands::Start { foreground } => start(foreground),
+		Commands::Stop => stop(),
+		Commands::Daemon => {
+			if let Err(error) = mech::daemon::run() {
+				eprintln!("mech daemon: {error}");
+				std::process::exit(1);
+			}
+		}
+		Commands::Open { url, name } => send(&DaemonCommand::Open { url, name }),
+		Commands::Show { target } => {
+			let (tab, path) = parse_target(&target);
+			send(&DaemonCommand::Show { tab, path, color: std::io::stdout().is_terminal() });
+		}
+		Commands::Set { target, value } => {
+			let (tab, path) = needs_path(&target, "set");
+			send(&DaemonCommand::Set { tab, path, value });
+		}
+		Commands::Use { target, data } => {
+			let (tab, path) = needs_path(&target, "use");
+			let data: HashMap<String, String> = data.iter().filter_map(|pair| pair.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect();
+			send(&DaemonCommand::Use { tab, path, data });
+		}
+		Commands::Back { tab } => send(&DaemonCommand::Back { tab }),
+		Commands::Forward { tab } => send(&DaemonCommand::Forward { tab }),
+		Commands::Fork { tab, name } => send(&DaemonCommand::Fork { tab, name }),
+		Commands::Close { tab } => send(&DaemonCommand::Close { tab }),
+		Commands::Name { tab, name } => send(&DaemonCommand::Name { tab, name }),
+		Commands::Tabs => send(&DaemonCommand::Tabs),
+	}
 }
 
-/// Parse a target string like "1", "stocks", "1:nav/home", or "stocks:nav/home"
-/// Returns (tab_ref, optional_path)
-fn parse_target(target: &str) -> (String, Option<String>) {
-    if let Some(colon_pos) = target.find(':') {
-        let tab = target[..colon_pos].to_string();
-        let path = target[colon_pos + 1..].to_string();
-        (tab, Some(path))
-    } else {
-        (target.to_string(), None)
-    }
+fn needs_path(target: &str, command: &str) -> (String, String) {
+	match parse_target(target) {
+		(tab, Some(path)) => (tab, path),
+		(tab, None) => {
+			eprintln!("error: {command} needs a path (e.g. \"{tab}:path/to/node\")");
+			std::process::exit(2);
+		}
+	}
 }
 
-fn send_command(cmd: &DaemonCommand) {
-    match UnixStream::connect(socket_path()) {
-        Ok(mut stream) => {
-            let json = serde_json::to_vec(cmd).expect("Failed to serialize command");
-            if let Err(e) = write_message(&mut stream, &json) {
-                eprintln!("Failed to send command: {}", e);
-                return;
-            }
-            let _ = stream.shutdown(std::net::Shutdown::Write);
-            let mut buf = Vec::new();
-            if stream.read_to_end(&mut buf).is_ok() && !buf.is_empty() {
-                if buf.last() == Some(&0) {
-                    buf.pop();
-                }
-                match serde_json::from_slice::<DaemonReply>(&buf) {
-                    Ok(DaemonReply::Ok { parameters }) => {
-                        if !parameters.message.is_empty() {
-                            print!("{}", parameters.message);
-                        }
-                    }
-                    Ok(DaemonReply::Err(err)) => {
-                        eprintln!("{}", err.user_message());
-                        std::process::exit(1);
-                    }
-                    Err(_) => {
-                        eprintln!("Invalid response from daemon. Is mechd up to date?");
-                        std::process::exit(1);
-                    }
-                }
-            }
-        }
-        Err(_) => {
-            eprintln!("Failed to connect to daemon. Is it running? Try: mech start");
-        }
-    }
+fn send(command: &DaemonCommand) {
+	let Ok(mut stream) = UnixStream::connect(socket_path()) else {
+		eprintln!("Couldn't connect to the daemon. Is it running? Try: mech start");
+		std::process::exit(1);
+	};
+	let json = serde_json::to_vec(command).expect("a command");
+	if let Err(error) = write_message(&mut stream, &json) {
+		eprintln!("Couldn't send the command: {error}");
+		std::process::exit(1);
+	}
+	let mut buffer = vec![];
+	if stream.read_to_end(&mut buffer).is_err() || buffer.is_empty() {
+		eprintln!("No reply from the daemon");
+		std::process::exit(1);
+	}
+	if buffer.last() == Some(&0) {
+		buffer.pop();
+	}
+	match serde_json::from_slice::<DaemonReply>(&buffer) {
+		Ok(DaemonReply::Ok { parameters }) => {
+			print!("{}", parameters.message);
+			for warning in parameters.warnings {
+				eprintln!("{warning}");
+			}
+		}
+		Ok(DaemonReply::Err(error)) => {
+			eprintln!("{}", error.user_message());
+			std::process::exit(1);
+		}
+		Err(_) => {
+			eprintln!("Invalid reply from the daemon. Is it up to date? Try: mech stop && mech start");
+			std::process::exit(1);
+		}
+	}
 }
 
-fn start_daemon(foreground: bool) {
-    // Check if already running
-    if UnixStream::connect(socket_path()).is_ok() {
-        eprintln!("Daemon already running");
-        return;
-    }
-
-    println!("Starting mech daemon...");
-
-    // Spawn mechd from PATH
-    let mut cmd = Command::new("mechd");
-    if foreground {
-        cmd.arg("--foreground");
-    }
-
-    match cmd.spawn() {
-        Ok(mut child) => {
-            if foreground {
-                // Wait for the daemon if running in foreground
-                let _ = child.wait();
-            } else {
-                // Wait for daemon to start (up to 3 seconds)
-                let mut started = false;
-                for _ in 0..30 {
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-                    if UnixStream::connect(socket_path()).is_ok() {
-                        started = true;
-                        break;
-                    }
-                }
-
-                if started {
-                    println!("Daemon started");
-                } else {
-                    eprintln!("Daemon failed to start");
-                }
-            }
-        }
-        Err(e) => {
-            eprintln!("Failed to start daemon: {}", e);
-            eprintln!("Make sure 'mechd' is in your PATH");
-        }
-    }
+fn start(foreground: bool) {
+	if UnixStream::connect(socket_path()).is_ok() {
+		eprintln!("The daemon is already running");
+		return;
+	}
+	if foreground {
+		if let Err(error) = mech::daemon::run() {
+			eprintln!("mech daemon: {error}");
+			std::process::exit(1);
+		}
+		return;
+	}
+	let exe = std::env::current_exe().expect("the mech executable");
+	let spawned = Command::new(exe).arg("daemon").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn();
+	if let Err(error) = spawned {
+		eprintln!("Couldn't start the daemon: {error}");
+		std::process::exit(1);
+	}
+	for _ in 0..50 {
+		std::thread::sleep(Duration::from_millis(100));
+		if UnixStream::connect(socket_path()).is_ok() {
+			println!("Daemon started");
+			return;
+		}
+	}
+	eprintln!("The daemon didn't start");
+	std::process::exit(1);
 }
 
-fn stop_daemon() {
-    if UnixStream::connect(socket_path()).is_err() {
-        // No daemon listening — just clean up stale files
-        cleanup();
-        eprintln!("Daemon is not running");
-        return;
-    }
-    send_command(&DaemonCommand::Shutdown);
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    cleanup();
-    println!("Daemon stopped");
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn parse_target_simple() {
-        let (tab, path) = parse_target("1");
-        assert_eq!(tab, "1");
-        assert_eq!(path, None);
-    }
-
-    #[test]
-    fn parse_target_with_path() {
-        let (tab, path) = parse_target("1:nav/home");
-        assert_eq!(tab, "1");
-        assert_eq!(path, Some("nav/home".to_string()));
-    }
-
-    #[test]
-    fn parse_target_named() {
-        let (tab, path) = parse_target("stocks");
-        assert_eq!(tab, "stocks");
-        assert_eq!(path, None);
-    }
-
-    #[test]
-    fn parse_target_named_with_path() {
-        let (tab, path) = parse_target("stocks:submit");
-        assert_eq!(tab, "stocks");
-        assert_eq!(path, Some("submit".to_string()));
-    }
-
-    #[test]
-    fn format_hypermap_simple() {
-        let value = json!({"price": 42});
-        let output = format_hypermap_styled(&value, 0, false);
-        assert_eq!(output, "price: 42\n");
-    }
+fn stop() {
+	if UnixStream::connect(socket_path()).is_err() {
+		cleanup();
+		eprintln!("The daemon isn't running");
+		return;
+	}
+	send(&DaemonCommand::Shutdown);
+	for _ in 0..30 {
+		std::thread::sleep(Duration::from_millis(100));
+		if UnixStream::connect(socket_path()).is_err() {
+			break;
+		}
+	}
+	cleanup();
+	println!("Daemon stopped");
 }

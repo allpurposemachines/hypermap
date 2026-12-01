@@ -23,7 +23,7 @@ HyperMap dev container ready.
   Dev TLS server:  caddy run
   Website:         cd www && npm run serve
   Spec:            make -C spec
-  mech client:     cd mech_posix && cargo build --no-default-features --bin mech
-  mech tests:      cd mech_posix && cargo test --lib --no-default-features
+  Mech:            cd mech && cargo build --release   (target/release/mech)
+  Mech tests:      cd mech && cargo test
   Claude Code:     claude   (state persists in ~/.devcontainers/hypermap/claude on the host)
 EOF

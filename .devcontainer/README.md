@@ -4,8 +4,8 @@ One container with every toolchain the repo needs:
 
 | Tool | Used by |
 | ---- | ------- |
-| Rust (rustup stable) | `mech_posix` (`mech` client and lib tests) |
-| scdoc | `mech_posix` man page (`make`) |
+| Rust (rustup stable) | `mech` |
+| scdoc | `mech` man page (`make`) |
 | Node (major from `www/.nvmrc`) | `www`, `polyfill`, `example_server` (wrangler and workerd from npm) |
 | uv + Bikeshed | `spec` |
 | Caddy | local TLS dev server (`caddy run`) |
@@ -16,16 +16,7 @@ One container with every toolchain the repo needs:
 Open the repo in VS Code with Docker running and choose **Reopen in
 Container**. The first build takes a few minutes.
 
-The commands are the same as in [AGENTS.md](../AGENTS.md), except for
-`mech_posix`: the Servo-based `mechd` daemon isn't supported in the container,
-because it's being replaced by a native user agent (#30) and Servo needs a large set of native
-libraries. Build without the `daemon` feature:
-
-```sh
-cd mech_posix
-cargo build --no-default-features --bin mech
-cargo test --lib --no-default-features
-```
+The commands are the same as in [AGENTS.md](../AGENTS.md).
 
 ## What persists
 

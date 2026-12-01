@@ -100,6 +100,7 @@ pub struct Page {
 	on_error: RefCell<Option<Rc<ErrorHandler>>>,
 	this: Weak<Page>,
 	activation_serial: Cell<u64>,
+	started: watch::Sender<bool>,
 }
 
 fn not_found(path: &str) -> Error {
@@ -150,6 +151,7 @@ impl Page {
 			on_error: RefCell::new(None),
 			this: this.clone(),
 			activation_serial: Cell::new(0),
+			started: watch::channel(false).0,
 		})
 	}
 
@@ -159,6 +161,34 @@ impl Page {
 
 	pub fn url(&self) -> &Url {
 		&self.url
+	}
+
+	pub(crate) fn host(&self) -> Rc<dyn RealmHost> {
+		self.host.clone()
+	}
+
+	pub(crate) fn options(&self) -> PageOptions {
+		self.options.clone()
+	}
+
+	/// Sets an attribute as the client.
+	pub fn set_attribute(&self, node: NodeId, name: &str, value: Value) -> Result<()> {
+		if self.is_discarded() {
+			return Err(inactive());
+		}
+		self.state.borrow_mut().tree.set_attribute(node, name, value)?;
+		self.after_change(None);
+		Ok(())
+	}
+
+	/// Removes an attribute as the client.
+	pub fn remove_attribute(&self, node: NodeId, name: &str) -> Result<()> {
+		if self.is_discarded() {
+			return Err(inactive());
+		}
+		self.state.borrow_mut().tree.remove_attribute(node, name);
+		self.after_change(None);
+		Ok(())
 	}
 
 	/// What activating a control with an href does: the frame loads it.
@@ -303,6 +333,12 @@ impl Page {
 		for start in starts {
 			let _ = start.await;
 		}
+		self.started.send_replace(true);
+	}
+
+	/// Resolves once start_scripts() has finished.
+	pub async fn scripts_started(&self) {
+		let _ = self.started.subscribe().wait_for(|started| *started).await;
 	}
 
 	/// Starts instances for every script declared in a subtree that isn't
@@ -400,7 +436,7 @@ impl Page {
 		tokio::task::spawn_local(async move {
 			while let Some(message) = from_realm.recv().await {
 				let Some(page) = page.upgrade() else { return };
-				page.from_realm(id, message);
+				page.receive(id, message);
 			}
 		});
 		Ok(id)
@@ -415,7 +451,7 @@ impl Page {
 	// Everything from a realm is untrusted: a script can patch its realm's
 	// port and send anything. A realm may only speak for its own instances
 	// and answer its own events.
-	fn from_realm(&self, realm: u64, message: Value) {
+	fn receive(&self, realm: u64, message: Value) {
 		let Some(kind) = message.get("type").and_then(Value::as_str) else { return };
 		let id = message.get("id").and_then(Value::as_u64);
 		let instance = id.filter(|id| self.state.borrow().instances.get(id).is_some_and(|i| i.realm == Some(realm) && !i.stopped));

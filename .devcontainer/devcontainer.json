@@ -26,7 +26,7 @@
 		"source=hypermap-cargo-registry,target=/home/vscode/.cargo/registry,type=volume",
 		"source=hypermap-cargo-git,target=/home/vscode/.cargo/git,type=volume",
 		// Build output and node_modules: many small files, slow on the macOS bind mount.
-		"source=hypermap-mech-target,target=/workspaces/hypermap/mech_posix/target,type=volume",
+		"source=hypermap-mech-target,target=/workspaces/hypermap/mech/target,type=volume",
 		"source=hypermap-www-node-modules,target=/workspaces/hypermap/www/node_modules,type=volume",
 		"source=hypermap-polyfill-node-modules,target=/workspaces/hypermap/polyfill/node_modules,type=volume",
 		"source=hypermap-examples-node-modules,target=/workspaces/hypermap/example_server/node_modules,type=volume",

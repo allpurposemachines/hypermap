@@ -46,21 +46,21 @@ impl Key {
 	}
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum Content {
 	Map(IndexMap<String, NodeId>),
 	List(Vec<NodeId>),
 	Value(Value),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Node {
 	content: Content,
 	attributes: Map<String, Value>,
 	parent: Option<NodeId>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Slot {
 	generation: u32,
 	node: Option<Node>,
@@ -86,7 +86,7 @@ pub enum ChangeKind {
 	Removed { key: Key, node: NodeId },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Tree {
 	slots: Vec<Slot>,
 	free: Vec<u32>,

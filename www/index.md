@@ -18,7 +18,7 @@ evolve.
 A user agent for HyperMap. Runs as a Posix daemon with a CLI.
 
 <div class="artifact-callouts">
-  <a href="https://github.com/allpurposemachines/hypermap/tree/main/mech_posix" class="artifact">
+  <a href="https://github.com/allpurposemachines/hypermap/tree/main/mech" class="artifact">
     <strong>Mech</strong> <span>CLI &amp; daemon &middot; v0.1.0</span>
   </a>
 </div>

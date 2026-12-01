@@ -1,23 +1,32 @@
-# Interface for the mech daemon (mechd).
+# Interface for the mech daemon (`mech daemon`, started by `mech start`).
 #
-# The mech CLI communicates with mechd over a Unix socket using the varlink
-# protocol: JSON messages framed with null-byte delimiters.
+# The mech client talks to the daemon over a Unix socket with varlink: JSON
+# messages, each ended by a null byte. Paths are JSON Pointers into the
+# tab's resource; a path without a leading "/" has one added.
 
 interface com.hypermap.mech
 
-# Open a URL in a new tab.
+# Open a URL in a new tab, returning once it has loaded and its scripts have
+# started.
 method Open(url: string, name: ?string) -> (message: string)
 
-# Show tab contents, optionally at a specific path.
-method Show(tab: string, path: ?string, color: bool) -> (message: string)
+# Show a tab's resource (its view: data, with controls marked), or the node
+# at a path. Script errors since the last Show come back as warnings.
+method Show(tab: string, path: ?string, color: bool) -> (message: string, warnings: []string)
 
-# Set a value at a path without triggering the control.
-method Set(tab: string, path: string, value: string) -> ()
+# Set a value at a path as the client typing it, without using a control.
+# Scripts may decline it.
+method Set(tab: string, path: string, value: string) -> (message: string)
 
-# Activate a control at a path, optionally with form data.
+# Use a control at a path, optionally with form data, and follow it.
 method Use(tab: string, path: string, data: [string]string) -> ()
 
-# Fork (copy) a tab.
+# Go back or forward in a tab's history.
+method Back(tab: string) -> ()
+method Forward(tab: string) -> ()
+
+# Copy a tab: its history, tree and capabilities, with its scripts started
+# afresh.
 method Fork(tab: string, name: ?string) -> (message: string)
 
 # Close a tab.

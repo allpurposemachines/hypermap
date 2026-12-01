@@ -98,7 +98,7 @@ If you also serve HTML for people at the same URLs, choose by the `Accept` heade
 
 There are two common ways to consume a REST API: manually hit HTTP endpoints and parse responses, or use a service-specific SDK.
 HyperMap introduces a third option: a universal client, or *user agent*, that works with any HyperMap service.
-**Mech** is the native one, a POSIX daemon and CLI, and we'll use it here.
+**Mech** is the native one, a single binary that's both a CLI and the daemon behind it, and we'll use it here.
 In web pages, [`@hypermap/polyfill`](https://npmx.dev/package/@hypermap/polyfill) does the same job: see [Using HyperMap in a web page](/docs/in-a-web-page/).
 
 Start the daemon, then open your service:

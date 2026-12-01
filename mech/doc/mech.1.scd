@@ -18,6 +18,10 @@ mech - browse and interact with HyperMap resources
 
 *mech* use <tab:path> \[key=value ...]
 
+*mech* back <tab>
+
+*mech* forward <tab>
+
 *mech* fork <tab> \[--name <name>]
 
 *mech* close <tab>
@@ -28,12 +32,16 @@ mech - browse and interact with HyperMap resources
 
 # DESCRIPTION
 
-*mech* is a command-line client for browsing and interacting with HyperMap
-resources. HyperMap is a hypermedia format that exposes structured data and
-controls (actions) which can be navigated and triggered programmatically.
+*mech* is a native user agent for HyperMap resources. HyperMap is a hypermedia
+format that exposes structured data and controls (actions) which can be
+navigated and triggered programmatically. Resources can also carry scripts,
+which *mech* runs in isolated V8 realms, one per script URL, as a browser
+would.
 
-*mech* communicates with a background daemon (*mechd*) over a Unix socket. The
-daemon must be started before any other commands will work.
+*mech* communicates with a background daemon (*mech daemon*, started by
+*mech start*) over a Unix socket. The daemon must be started before any other
+commands will work. It holds the tabs, and the capabilities resources give
+them, until it stops.
 
 # COMMANDS
 
@@ -41,7 +49,7 @@ daemon must be started before any other commands will work.
 
 *start* \[-f|--foreground]
 	Start the daemon. With *-f*, run in the foreground instead of
-	daemonizing. The client will wait up to 3 seconds for the daemon to
+	daemonizing. The client will wait up to 5 seconds for the daemon to
 	become ready.
 
 *stop*
@@ -50,7 +58,9 @@ daemon must be started before any other commands will work.
 ## Tabs
 
 *open* <url> \[--name <name>]
-	Open a URL in a new tab. Optionally assign a name for easier reference.
+	Open a URL in a new tab, once it has loaded and its scripts have
+	started. Optionally assign a name for easier reference. A URL without a
+	scheme is taken to be *https*.
 
 *tabs*
 	List all open tabs with their indices and names.
@@ -62,23 +72,33 @@ daemon must be started before any other commands will work.
 	Name or rename a tab.
 
 *fork* <tab> \[--name <name>]
-	Duplicate a tab, creating a copy of its current state. Useful for
-	preserving state before making changes or for exploring alternatives.
+	Duplicate a tab, creating a copy of its current state and history, with
+	its scripts started afresh. Useful for preserving state before making
+	changes or for exploring alternatives.
+
+*back* <tab>, *forward* <tab>
+	Move through a tab's history, fetching the resource again.
 
 ## Viewing and Interacting
 
 *show* <tab\[:path]>
 	Display the contents of a tab, optionally narrowed to a specific path.
-	Output is colorized when writing to a terminal.
+	Output is colorized when writing to a terminal. Errors from the tab's
+	scripts since the last *show* are printed to standard error.
 
 *set* <tab:path> <value>
-	Set a value at a path without triggering any control. Used for filling
-	in form fields before submission.
+	Set a value at a path without triggering any control, as a person typing
+	it would: the resource's scripts see it, and may decline it. Used for
+	filling in form fields before submission. The value is read as the kind
+	of value it replaces: a number for a number, *true* or *false* for a
+	boolean, and otherwise a string.
 
 *use* <tab:path> \[key=value ...]
 	Trigger a control at the given path. Optionally pass form data as
-	key=value pairs inline. This is the primary way to navigate and submit
-	actions.
+	key=value pairs inline, read as *set* reads values. This is the primary
+	way to navigate and submit actions. Any capability the resource gave
+	with the control is presented, as long as the control's URL and method
+	haven't changed.
 
 # TAB REFERENCES
 
@@ -94,11 +114,14 @@ A tab reference can include a path, separated by a colon:
 
 # PATHS
 
-HyperMap content is hierarchical. Paths use */* as a separator:
+HyperMap content is hierarchical. Paths are JSON Pointers (RFC 6901), with a
+leading */* added if there isn't one, and list items addressed by index:
 
 	market
-	market/ibm
 	market/ibm/price
+	todos/0/title
+
+In a key, write */* as *~1* and *~* as *~0*.
 
 # OUTPUT FORMAT
 

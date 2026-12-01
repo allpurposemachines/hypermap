@@ -20,7 +20,8 @@ Run `mech --help` for syntax reference and `man mech` for full command reference
 ## Tips
 
 - Always run `mech show <TAB>` after `mech use <TAB:PATH>` to see results
-- Add `sleep 1-3` after `use` commands to allow page loads
+- `open`, `use`, `back` and `forward` return once the new resource has loaded and its scripts have started; scripts that work on a timer may need a moment more
+- `mech back <TAB>` and `mech forward <TAB>` move through a tab's history
 - Use `-n` with `mech open` to give tabs meaningful names, then reference by name
 - Controls are marked with *@* in output — these are the interactive elements
 - If stuck, explore adjacent paths or `mech fork <TAB>` and try alternatives

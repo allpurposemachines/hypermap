@@ -1,6 +1,5 @@
 # Dev container for the whole HyperMap repo:
-#   - Rust (mech_posix: the `mech` client; the Servo-based `mechd` isn't
-#     supported here, as it's being replaced, see issue #30)
+#   - Rust (mech: the native user agent, with V8 from prebuilt rusty_v8)
 #   - Node (www, polyfill, example_server with wrangler/workerd)
 #   - uv + Bikeshed (spec)
 #   - Caddy (local TLS dev server)

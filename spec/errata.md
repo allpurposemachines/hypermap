@@ -1,17 +1,18 @@
 # Spec Errata
 
-Where the browser user agent (`polyfill/`, `@hypermap/polyfill`) falls short
-of the spec (`index.bs`), or where the spec itself still has gaps (marked as
-issues in the spec). The spec and the polyfill are kept in sync: changes to
-either update the other.
+Where the user agents, the browser's (`polyfill/`, `@hypermap/polyfill`) and
+Mech (`mech/`), fall short of the spec (`index.bs`), or where the spec itself
+still has gaps (marked as issues in the spec). The spec and both user agents
+are kept in sync: changes to any of them update the others. Unless an entry
+says otherwise, it applies to both.
 
 ## Implementation gaps
 
 - **Provided APIs:** scripts don't yet get the user agent's storage, locks or
   broadcast channel (#37). They have the APIs of an opaque sandbox.
-- **Sandbox URL:** sandboxes are always `data:` URLs; the option to load them from
+- **Sandbox URL (polyfill):** sandboxes are always `data:` URLs; the option to load them from
   a separate site for process isolation outside Chrome isn't implemented (#38).
-- **`location` in realms:** a browser realm is a document, so it still has a
+- **`location` in realms (polyfill):** a browser realm is a document, so it still has a
   `location` (the sandbox's own `data:` URL) and `history`. They only reach
   the sandbox: assigning to them breaks that script's realm, but can't
   navigate the frame or the page.
@@ -27,3 +28,16 @@ either update the other.
   `up`, `collection` or `item` yet, which the spec allows (#40).
 - **Transient observers:** mutation observers don't follow nodes after they're
   removed from an observed subtree, as the DOM's do until the next delivery (#40).
+
+## Mech
+
+- **Network APIs in realms:** Mech's V8 realms have the web APIs of
+  `deno_web` (events, timers, `URL`, encoding, `structuredClone`) but not
+  yet `fetch()`, `WebSocket` or `EventSource`, so the spec's limits on
+  scripts' connections have nothing to apply to yet (#42).
+- **Resource hints:** `prefetch`, `preload` and `preconnect` are ignored,
+  which the spec allows, since they're hints.
+- **Deep nesting:** resources nested more than 128 levels deep fail to
+  parse (`serde_json`'s recursion limit); the polyfill has no limit.
+- **Numbers:** numbers are written as JavaScript writes them, except
+  integers beyond 2⁵³ and numbers JavaScript would write with an exponent.

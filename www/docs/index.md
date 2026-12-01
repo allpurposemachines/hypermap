@@ -31,7 +31,7 @@ Just as a Web browser lets a person use any Web site, a HyperMap user agent
 lets a program use any HyperMap service, with no service-specific SDK. There
 are two:
 
-* **[Mech](https://github.com/allpurposemachines/hypermap/tree/main/mech_posix)**,
+* **[Mech](https://github.com/allpurposemachines/hypermap/tree/main/mech)**,
   a native user agent: a POSIX daemon and CLI built on
   [Servo](https://servo.org), for scripts, agents and the command line.
 * **[`@hypermap/polyfill`](https://npmx.dev/package/@hypermap/polyfill)**, for

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core", "realm_v8"]
+members = ["core", "realm_v8", "cli"]
 
 [workspace.package]
 version = "0.1.0"

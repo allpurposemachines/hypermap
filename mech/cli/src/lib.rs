@@ -1,666 +1,287 @@
-// Shared types and utilities for mech CLI
-//
-// This module contains code shared between the mech client and mechd daemon.
-// Communication uses the varlink protocol: JSON messages over a Unix socket,
-// framed with null byte (\0) delimiters.
+//! What the mech client and daemon share: varlink framing and messages,
+//! targets (`tab:path`), reading values typed on the command line, and the
+//! tree format `mech show` prints.
+//!
+//! The client talks to the daemon over a Unix socket with varlink: JSON
+//! messages, each ended by a null byte (see com.hypermap.mech.varlink).
+
+pub mod daemon;
+pub mod http;
+
+use std::collections::HashMap;
+use std::fmt::Write;
+use std::io;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
-use std::fmt::Write;
-use std::fs;
-use std::io;
 
 pub fn socket_path() -> String {
-    std::env::var("MECH_SOCKET_PATH").unwrap_or_else(|_| "/tmp/mech.sock".to_string())
+	std::env::var("MECH_SOCKET_PATH").unwrap_or_else(|_| "/tmp/mech.sock".to_string())
 }
 
 pub fn pid_path() -> String {
-    std::env::var("MECH_PID_PATH").unwrap_or_else(|_| "/tmp/mech.pid".to_string())
+	std::env::var("MECH_PID_PATH").unwrap_or_else(|_| "/tmp/mech.pid".to_string())
 }
 
 pub fn cleanup() {
-    let _ = fs::remove_file(socket_path());
-    let _ = fs::remove_file(pid_path());
+	let _ = std::fs::remove_file(socket_path());
+	let _ = std::fs::remove_file(pid_path());
 }
 
-// -- Varlink framing ----------------------------------------------------------
+// -- Varlink framing ------------------------------------------------------------
 
-/// Write a varlink message: JSON bytes followed by a null byte.
-pub fn write_message(writer: &mut impl io::Write, msg: &[u8]) -> io::Result<()> {
-    writer.write_all(msg)?;
-    writer.write_all(&[0])?;
-    writer.flush()
+/// Writes a varlink message: JSON bytes followed by a null byte.
+pub fn write_message(writer: &mut impl io::Write, message: &[u8]) -> io::Result<()> {
+	writer.write_all(message)?;
+	writer.write_all(&[0])?;
+	writer.flush()
 }
 
-/// Read a varlink message: consume bytes until a null byte or EOF.
+/// Reads a varlink message: bytes up to a null byte or the end.
 pub fn read_message(reader: &mut impl io::Read) -> io::Result<Vec<u8>> {
-    let mut buf = Vec::new();
-    let mut byte = [0u8; 1];
-    loop {
-        match reader.read(&mut byte) {
-            Ok(0) => {
-                if buf.is_empty() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::UnexpectedEof,
-                        "connection closed",
-                    ));
-                }
-                break;
-            }
-            Ok(_) => {
-                if byte[0] == 0 {
-                    break;
-                }
-                buf.push(byte[0]);
-            }
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(buf)
+	let mut buffer = Vec::new();
+	let mut byte = [0u8; 1];
+	loop {
+		match reader.read(&mut byte)? {
+			0 if buffer.is_empty() => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "connection closed")),
+			0 => break,
+			_ if byte[0] == 0 => break,
+			_ => buffer.push(byte[0]),
+		}
+	}
+	Ok(buffer)
 }
 
-// -- Protocol types -----------------------------------------------------------
+// -- Messages ---------------------------------------------------------------------
 
-/// Daemon protocol commands (varlink methods).
-///
-/// Serializes as `{"method": "Open", "parameters": {"url": "..."}}` which
-/// matches the varlink wire format.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// The daemon's methods. Serialises as `{"method": "Open", "parameters": {...}}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "method", content = "parameters")]
 pub enum DaemonCommand {
-    Open {
-        url: String,
-        name: Option<String>,
-    },
-    Show {
-        tab: String,
-        path: Option<String>,
-        color: bool,
-    },
-    Set {
-        tab: String,
-        path: String,
-        value: String,
-    },
-    Use {
-        tab: String,
-        path: String,
-        data: HashMap<String, String>,
-    },
-    Fork {
-        tab: String,
-        name: Option<String>,
-    },
-    Close {
-        tab: String,
-    },
-    Name {
-        tab: String,
-        name: String,
-    },
-    Tabs,
-    Shutdown,
+	Open { url: String, name: Option<String> },
+	Show { tab: String, path: Option<String>, color: bool },
+	Set { tab: String, path: String, value: String },
+	Use { tab: String, path: String, data: HashMap<String, String> },
+	Back { tab: String },
+	Forward { tab: String },
+	Fork { tab: String, name: Option<String> },
+	Close { tab: String },
+	Name { tab: String, name: String },
+	Tabs,
+	Shutdown,
 }
 
-/// Daemon error variants (varlink errors).
-///
-/// Serializes as `{"error": "TabNotFound", "parameters": {"tab": "1"}}`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// The daemon's errors. Serialises as `{"error": "TabNotFound", "parameters": {...}}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "error", content = "parameters")]
 pub enum DaemonError {
-    TabNotFound { tab: String },
-    PathNotFound { tab: String, path: String },
-    NameInUse { name: String },
-    InvalidUrl { url: String, reason: String },
-    PageError { message: String },
+	TabNotFound { tab: String },
+	PathNotFound { tab: String, path: String },
+	NameInUse { name: String },
+	InvalidUrl { url: String, reason: String },
+	PageError { message: String },
 }
 
 impl DaemonError {
-    /// Human-readable rendering for the CLI to print to stderr.
-    pub fn user_message(&self) -> String {
-        match self {
-            DaemonError::TabNotFound { tab } => format!("Tab '{}' not found", tab),
-            DaemonError::PathNotFound { tab, path } => {
-                format!("Path '{}' not found in tab '{}'", path, tab)
-            }
-            DaemonError::NameInUse { name } => format!("Tab name '{}' already in use", name),
-            DaemonError::InvalidUrl { url, reason } => {
-                format!("Invalid URL '{}': {}", url, reason)
-            }
-            DaemonError::PageError { message } => message.trim_end().to_string(),
-        }
-    }
+	pub fn user_message(&self) -> String {
+		match self {
+			DaemonError::TabNotFound { tab } => format!("Tab '{tab}' not found"),
+			DaemonError::PathNotFound { tab, path } => format!("Path '{path}' not found in tab '{tab}'"),
+			DaemonError::NameInUse { name } => format!("Tab name '{name}' already in use"),
+			DaemonError::InvalidUrl { url, reason } => format!("Invalid URL '{url}': {reason}"),
+			DaemonError::PageError { message } => message.trim_end().to_string(),
+		}
+	}
 }
 
-/// Successful response parameters.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DaemonOk {
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub message: String,
+	#[serde(default, skip_serializing_if = "String::is_empty")]
+	pub message: String,
+	/// Things to tell the user on stderr, such as script errors.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub warnings: Vec<String>,
 }
 
-/// Daemon reply (varlink reply).
-///
-/// On success: `{"parameters": {"message": "..."}}` (or `{"parameters": {}}` for unit returns).
-/// On error: `{"error": "TabNotFound", "parameters": {"tab": "1"}}`.
-///
-/// `Err` is tried first when deserializing untagged: it requires a top-level
-/// `error` field, so success replies fall through to the `Ok` variant.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// A reply: `{"parameters": {...}}`, or an error. Err is tried first: it
+/// needs a top-level error member.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum DaemonReply {
-    Err(DaemonError),
-    Ok { parameters: DaemonOk },
+	Err(DaemonError),
+	Ok { parameters: DaemonOk },
 }
 
 impl DaemonReply {
-    pub fn ok() -> Self {
-        DaemonReply::Ok {
-            parameters: DaemonOk::default(),
-        }
-    }
+	pub fn ok() -> Self {
+		DaemonReply::Ok { parameters: DaemonOk::default() }
+	}
 
-    pub fn ok_message(message: impl Into<String>) -> Self {
-        DaemonReply::Ok {
-            parameters: DaemonOk {
-                message: message.into(),
-            },
-        }
-    }
+	pub fn ok_message(message: impl Into<String>) -> Self {
+		DaemonReply::Ok { parameters: DaemonOk { message: message.into(), warnings: vec![] } }
+	}
 }
 
-#[cfg(test)]
-pub fn format_hypermap(value: &Value, indent: usize) -> String {
-    format_hypermap_styled(value, indent, false)
+// -- Targets and values -------------------------------------------------------
+
+/// Splits "tab" or "tab:path".
+pub fn parse_target(target: &str) -> (String, Option<String>) {
+	match target.split_once(':') {
+		Some((tab, path)) => (tab.to_string(), Some(path.to_string())),
+		None => (target.to_string(), None),
+	}
 }
 
-pub fn format_hypermap_styled(value: &Value, indent: usize, use_color: bool) -> String {
-    let mut output = String::new();
-    format_hypermap_recursive(value, indent, &mut output, use_color);
-    output
+/// A path as typed (`market/ibm` or `/market/ibm`) as a JSON Pointer.
+pub fn pointer(path: &str) -> String {
+	if path.is_empty() || path.starts_with('/') { path.to_string() } else { format!("/{path}") }
 }
 
-fn format_hypermap_recursive(value: &Value, indent: usize, output: &mut String, use_color: bool) {
-    let indent_str = "  ".repeat(indent);
+/// Reads a value typed on the command line, as the kind of value it
+/// replaces: a number for a number, a boolean for a boolean, and otherwise
+/// a string. For null, it's read as JSON if it's a JSON primitive.
+pub fn read_value(typed: &str, current: Option<&Value>) -> Value {
+	let parsed = || serde_json::from_str::<Value>(typed).ok().filter(|v| !v.is_object() && !v.is_array());
+	match current {
+		Some(Value::Number(_)) => parsed().filter(Value::is_number).unwrap_or_else(|| Value::String(typed.into())),
+		Some(Value::Bool(_)) => parsed().filter(Value::is_boolean).unwrap_or_else(|| Value::String(typed.into())),
+		Some(Value::Null) => parsed().unwrap_or_else(|| Value::String(typed.into())),
+		_ => Value::String(typed.into()),
+	}
+}
 
-    match value {
-        Value::Object(map) => {
-            for (key, val) in map {
-                // Skip the "#" metadata key
-                if key == "#" {
-                    continue;
-                }
+// -- The tree format --------------------------------------------------------------
 
-                // Check if this key has a control marker (has "#" child with type: "control")
-                let is_control = if let Value::Object(obj) = val {
-                    obj.get("#")
-                        .and_then(|v| v.get("type"))
-                        .and_then(|v| v.as_str())
-                        == Some("control")
-                } else {
-                    false
-                };
+fn is_control(value: &Value) -> bool {
+	value.get("#").and_then(|a| a.get("type")).and_then(Value::as_str) == Some("control")
+}
 
-                // Check if object has non-# children
-                let has_children = if let Value::Object(obj) = val {
-                    obj.iter().any(|(k, _)| k != "#")
-                } else {
-                    matches!(val, Value::Array(_))
-                };
+fn has_children(value: &Value) -> bool {
+	match value {
+		Value::Object(members) => members.keys().any(|k| k != "#"),
+		Value::Array(items) => !items.is_empty(),
+		_ => false,
+	}
+}
 
-                // Build suffix: @ for control, / for has children
-                let suffix = match (is_control, has_children) {
-                    (true, true) => "@/",
-                    (true, false) => "@",
-                    (false, true) => "/",
-                    (false, false) => "",
-                };
+fn scalar(value: &Value) -> String {
+	match value {
+		Value::String(text) => text.clone(),
+		other => other.to_string(),
+	}
+}
 
-                // Format the key with optional bold for controls
-                let formatted_key = if is_control && use_color {
-                    format!("\x1b[1m{}{}\x1b[0m", key, suffix)
-                } else {
-                    format!("{}{}", key, suffix)
-                };
+fn entry(output: &mut String, indent: usize, label: &str, value: &Value, color: bool) {
+	let pad = "  ".repeat(indent);
+	let control = is_control(value);
+	let suffix = match (control, value.is_object() || value.is_array(), has_children(value)) {
+		(true, _, true) => "@/",
+		(true, _, false) => "@",
+		(false, true, _) => "/",
+		_ => "",
+	};
+	let label = if control && color { format!("\x1b[1m{label}{suffix}\x1b[0m") } else { format!("{label}{suffix}") };
+	if value.is_object() || value.is_array() {
+		writeln!(output, "{pad}{label}").unwrap();
+		children(output, indent + 1, value, color);
+	} else {
+		writeln!(output, "{pad}{label}: {}", scalar(value)).unwrap();
+	}
+}
 
-                // Format the value
-                match val {
-                    Value::Object(_) | Value::Array(_) => {
-                        writeln!(output, "{}{}", indent_str, formatted_key).unwrap();
-                        if has_children {
-                            format_hypermap_recursive(val, indent + 1, output, use_color);
-                        }
-                    }
-                    // Leaf nodes with values
-                    Value::String(s) => {
-                        writeln!(output, "{}{}: {}", indent_str, formatted_key, s).unwrap();
-                    }
-                    Value::Number(n) => {
-                        writeln!(output, "{}{}: {}", indent_str, formatted_key, n).unwrap();
-                    }
-                    Value::Bool(b) => {
-                        writeln!(output, "{}{}: {}", indent_str, formatted_key, b).unwrap();
-                    }
-                    Value::Null => {
-                        writeln!(output, "{}{}: null", indent_str, formatted_key).unwrap();
-                    }
-                }
-            }
-        }
-        Value::Array(arr) => {
-            for (i, val) in arr.iter().enumerate() {
-                let has_children = matches!(val, Value::Object(_) | Value::Array(_));
-                let suffix = if has_children { "/" } else { "" };
+fn children(output: &mut String, indent: usize, value: &Value, color: bool) {
+	match value {
+		Value::Object(members) => {
+			for (key, child) in members.iter().filter(|(k, _)| *k != "#") {
+				entry(output, indent, key, child, color);
+			}
+		}
+		Value::Array(items) => {
+			for (index, child) in items.iter().enumerate() {
+				entry(output, indent, &format!("[{index}]"), child, color);
+			}
+		}
+		_ => {}
+	}
+}
 
-                match val {
-                    Value::Object(_) | Value::Array(_) => {
-                        writeln!(output, "{}[{}]{}", indent_str, i, suffix).unwrap();
-                        format_hypermap_recursive(val, indent + 1, output, use_color);
-                    }
-                    Value::String(s) => writeln!(output, "{}[{}]: {}", indent_str, i, s).unwrap(),
-                    Value::Number(n) => writeln!(output, "{}[{}]: {}", indent_str, i, n).unwrap(),
-                    Value::Bool(b) => writeln!(output, "{}[{}]: {}", indent_str, i, b).unwrap(),
-                    Value::Null => writeln!(output, "{}[{}]: null", indent_str, i).unwrap(),
-                }
-            }
-        }
-        _ => {
-            // For scalar values at root level
-            match value {
-                Value::String(s) => writeln!(output, "{}{}", indent_str, s).unwrap(),
-                Value::Number(n) => writeln!(output, "{}{}", indent_str, n).unwrap(),
-                Value::Bool(b) => writeln!(output, "{}{}", indent_str, b).unwrap(),
-                Value::Null => writeln!(output, "{}null", indent_str).unwrap(),
-                _ => {}
-            }
-        }
-    }
+/// Renders a view (see the spec's toJSON()) as an indented tree.
+pub fn format_view(view: &Value, color: bool) -> String {
+	let mut output = String::new();
+	match view {
+		Value::Object(_) | Value::Array(_) => children(&mut output, 0, view, color),
+		scalar_value => writeln!(output, "{}", scalar(scalar_value)).unwrap(),
+	}
+	output
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use serde_json::json;
-    use std::io::Cursor;
+	use super::*;
+	use serde_json::json;
 
-    // -- Roundtrip serialization tests ----------------------------------------
+	#[test]
+	fn messages_round_trip_in_varlink_form() {
+		let command = DaemonCommand::Use { tab: "1".into(), path: "submit".into(), data: HashMap::from([("q".into(), "5".into())]) };
+		let json = serde_json::to_value(&command).unwrap();
+		assert_eq!(json, json!({ "method": "Use", "parameters": { "tab": "1", "path": "submit", "data": { "q": "5" } } }));
+		assert_eq!(serde_json::from_value::<DaemonCommand>(json).unwrap(), command);
+		assert_eq!(serde_json::to_value(DaemonCommand::Tabs).unwrap(), json!({ "method": "Tabs" }));
+		let error = DaemonReply::Err(DaemonError::TabNotFound { tab: "9".into() });
+		assert_eq!(serde_json::to_value(&error).unwrap(), json!({ "error": "TabNotFound", "parameters": { "tab": "9" } }));
+		assert_eq!(serde_json::from_value::<DaemonReply>(json!({ "parameters": {} })).unwrap(), DaemonReply::ok());
+	}
 
-    fn roundtrip(cmd: &DaemonCommand) -> DaemonCommand {
-        let json = serde_json::to_vec(cmd).unwrap();
-        serde_json::from_slice(&json).unwrap()
-    }
+	#[test]
+	fn frames_messages_with_null_bytes() {
+		let mut buffer = vec![];
+		write_message(&mut buffer, b"{}").unwrap();
+		write_message(&mut buffer, b"[]").unwrap();
+		let mut reader = io::Cursor::new(buffer);
+		assert_eq!(read_message(&mut reader).unwrap(), b"{}");
+		assert_eq!(read_message(&mut reader).unwrap(), b"[]");
+		assert!(read_message(&mut reader).is_err());
+	}
 
-    #[test]
-    fn roundtrip_open() {
-        let cmd = DaemonCommand::Open {
-            url: "https://example.com".into(),
-            name: None,
-        };
-        assert!(matches!(
-            roundtrip(&cmd),
-            DaemonCommand::Open { ref url, name: None } if url == "https://example.com"
-        ));
-    }
+	#[test]
+	fn reads_targets_and_paths() {
+		assert_eq!(parse_target("1"), ("1".into(), None));
+		assert_eq!(parse_target("stocks:nav/home"), ("stocks".into(), Some("nav/home".into())));
+		assert_eq!(parse_target("1:"), ("1".into(), Some("".into())));
+		assert_eq!(pointer("nav/home"), "/nav/home");
+		assert_eq!(pointer("/nav/home"), "/nav/home");
+		assert_eq!(pointer(""), "");
+		assert_eq!(pointer("a~1b"), "/a~1b");
+	}
 
-    #[test]
-    fn roundtrip_open_with_name() {
-        let cmd = DaemonCommand::Open {
-            url: "https://example.com".into(),
-            name: Some("myapp".into()),
-        };
-        assert!(matches!(
-            roundtrip(&cmd),
-            DaemonCommand::Open { ref url, ref name }
-                if url == "https://example.com" && name.as_deref() == Some("myapp")
-        ));
-    }
+	#[test]
+	fn reads_values_as_the_kind_they_replace() {
+		assert_eq!(read_value("100", Some(&json!(0))), json!(100));
+		assert_eq!(read_value("1.5", Some(&json!(0))), json!(1.5));
+		assert_eq!(read_value("lots", Some(&json!(0))), json!("lots"));
+		assert_eq!(read_value("true", Some(&json!(false))), json!(true));
+		assert_eq!(read_value("100", Some(&json!(""))), json!("100"));
+		assert_eq!(read_value("null", Some(&json!(null))), json!(null));
+		assert_eq!(read_value("7", Some(&json!(null))), json!(7));
+		assert_eq!(read_value("{}", Some(&json!(null))), json!("{}"));
+		assert_eq!(read_value("x", None), json!("x"));
+	}
 
-    #[test]
-    fn roundtrip_show() {
-        let cmd = DaemonCommand::Show {
-            tab: "1".into(),
-            path: Some("nav/home".into()),
-            color: true,
-        };
-        assert!(matches!(
-            roundtrip(&cmd),
-            DaemonCommand::Show { ref tab, ref path, color: true }
-                if tab == "1" && path.as_deref() == Some("nav/home")
-        ));
-    }
-
-    #[test]
-    fn roundtrip_set() {
-        let cmd = DaemonCommand::Set {
-            tab: "1".into(),
-            path: "market/ibm/quantity".into(),
-            value: "100".into(),
-        };
-        if let DaemonCommand::Set { tab, path, value } = roundtrip(&cmd) {
-            assert_eq!(tab, "1");
-            assert_eq!(path, "market/ibm/quantity");
-            assert_eq!(value, "100");
-        } else {
-            panic!("Expected Set");
-        }
-    }
-
-    #[test]
-    fn roundtrip_use_with_data() {
-        let mut data = HashMap::new();
-        data.insert("quantity".into(), "5".into());
-        let cmd = DaemonCommand::Use {
-            tab: "1".into(),
-            path: "submit".into(),
-            data,
-        };
-        if let DaemonCommand::Use { tab, path, data } = roundtrip(&cmd) {
-            assert_eq!(tab, "1");
-            assert_eq!(path, "submit");
-            assert_eq!(data.get("quantity"), Some(&"5".to_string()));
-            assert_eq!(data.len(), 1);
-        } else {
-            panic!("Expected Use");
-        }
-    }
-
-    #[test]
-    fn use_data_serializes_as_json_object() {
-        let mut data = HashMap::new();
-        data.insert("quantity".into(), "5".into());
-        data.insert("symbol".into(), "IBM".into());
-        let cmd = DaemonCommand::Use {
-            tab: "1".into(),
-            path: "submit".into(),
-            data,
-        };
-        let val: Value = serde_json::to_value(&cmd).unwrap();
-        let params = &val["parameters"];
-        assert!(params["data"].is_object());
-        assert_eq!(params["data"]["quantity"], "5");
-        assert_eq!(params["data"]["symbol"], "IBM");
-    }
-
-    #[test]
-    fn roundtrip_fork() {
-        let cmd = DaemonCommand::Fork {
-            tab: "stocks".into(),
-            name: Some("stocks2".into()),
-        };
-        assert!(matches!(
-            roundtrip(&cmd),
-            DaemonCommand::Fork { ref tab, ref name }
-                if tab == "stocks" && name.as_deref() == Some("stocks2")
-        ));
-    }
-
-    #[test]
-    fn roundtrip_close() {
-        let cmd = DaemonCommand::Close {
-            tab: "2".into(),
-        };
-        assert!(matches!(roundtrip(&cmd), DaemonCommand::Close { ref tab } if tab == "2"));
-    }
-
-    #[test]
-    fn roundtrip_name() {
-        let cmd = DaemonCommand::Name {
-            tab: "1".into(),
-            name: "stocks".into(),
-        };
-        assert!(matches!(
-            roundtrip(&cmd),
-            DaemonCommand::Name { ref tab, ref name } if tab == "1" && name == "stocks"
-        ));
-    }
-
-    #[test]
-    fn roundtrip_tabs() {
-        assert!(matches!(roundtrip(&DaemonCommand::Tabs), DaemonCommand::Tabs));
-    }
-
-    #[test]
-    fn roundtrip_shutdown() {
-        assert!(matches!(
-            roundtrip(&DaemonCommand::Shutdown),
-            DaemonCommand::Shutdown
-        ));
-    }
-
-    #[test]
-    fn json_shape_matches_varlink() {
-        let cmd = DaemonCommand::Open {
-            url: "https://example.com".into(),
-            name: None,
-        };
-        let val: Value = serde_json::to_value(&cmd).unwrap();
-        assert_eq!(val["method"], "Open");
-        assert!(val["parameters"].is_object());
-    }
-
-    #[test]
-    fn json_shape_unit_variant() {
-        let val: Value = serde_json::to_value(&DaemonCommand::Tabs).unwrap();
-        assert_eq!(val["method"], "Tabs");
-        // Unit variants have no "parameters" key
-        assert!(val.get("parameters").is_none());
-    }
-
-    // -- Framing tests --------------------------------------------------------
-
-    #[test]
-    fn framing_roundtrip() {
-        let msg = b"hello";
-        let mut buf = Vec::new();
-        write_message(&mut buf, msg).unwrap();
-        assert_eq!(buf, b"hello\0");
-
-        let mut reader = Cursor::new(buf);
-        let read_back = read_message(&mut reader).unwrap();
-        assert_eq!(read_back, b"hello");
-    }
-
-    #[test]
-    fn framing_empty_stream() {
-        let mut reader = Cursor::new(Vec::<u8>::new());
-        assert!(read_message(&mut reader).is_err());
-    }
-
-    #[test]
-    fn framing_eof_without_null() {
-        // Data without null terminator — read_message returns data at EOF
-        let mut reader = Cursor::new(b"partial".to_vec());
-        let msg = read_message(&mut reader).unwrap();
-        assert_eq!(msg, b"partial");
-    }
-
-    // -- Reply tests ----------------------------------------------------------
-
-    #[test]
-    fn reply_ok_roundtrip() {
-        let reply = DaemonReply::ok_message("Opened tab 1");
-        let json = serde_json::to_vec(&reply).unwrap();
-        let parsed: DaemonReply = serde_json::from_slice(&json).unwrap();
-        match parsed {
-            DaemonReply::Ok { parameters } => assert_eq!(parameters.message, "Opened tab 1"),
-            DaemonReply::Err(_) => panic!("Expected Ok"),
-        }
-    }
-
-    #[test]
-    fn reply_ok_wire_shape() {
-        let val: Value = serde_json::to_value(DaemonReply::ok_message("Opened tab 1")).unwrap();
-        assert!(val.get("error").is_none());
-        assert_eq!(val["parameters"]["message"], "Opened tab 1");
-    }
-
-    #[test]
-    fn reply_ok_empty_omits_message() {
-        let val: Value = serde_json::to_value(DaemonReply::ok()).unwrap();
-        // Unit-return methods (`-> ()`) serialize as `{"parameters": {}}`.
-        assert!(val["parameters"].is_object());
-        assert_eq!(val["parameters"].as_object().unwrap().len(), 0);
-    }
-
-    #[test]
-    fn reply_error_roundtrip() {
-        let reply = DaemonReply::Err(DaemonError::TabNotFound { tab: "1".into() });
-        let json = serde_json::to_vec(&reply).unwrap();
-        let parsed: DaemonReply = serde_json::from_slice(&json).unwrap();
-        match parsed {
-            DaemonReply::Err(DaemonError::TabNotFound { tab }) => assert_eq!(tab, "1"),
-            _ => panic!("Expected TabNotFound"),
-        }
-    }
-
-    #[test]
-    fn reply_error_wire_shape() {
-        let reply = DaemonReply::Err(DaemonError::InvalidUrl {
-            url: "bogus".into(),
-            reason: "no scheme".into(),
-        });
-        let val: Value = serde_json::to_value(&reply).unwrap();
-        assert_eq!(val["error"], "InvalidUrl");
-        assert_eq!(val["parameters"]["url"], "bogus");
-        assert_eq!(val["parameters"]["reason"], "no scheme");
-    }
-
-    #[test]
-    fn reply_distinguishes_ok_from_err() {
-        let err_json = r#"{"error": "TabNotFound", "parameters": {"tab": "1"}}"#;
-        let parsed: DaemonReply = serde_json::from_str(err_json).unwrap();
-        assert!(matches!(parsed, DaemonReply::Err(DaemonError::TabNotFound { .. })));
-
-        let ok_json = r#"{"parameters": {"message": "hi"}}"#;
-        let parsed: DaemonReply = serde_json::from_str(ok_json).unwrap();
-        assert!(matches!(parsed, DaemonReply::Ok { .. }));
-    }
-
-    #[test]
-    fn reply_ok_unit_parses_from_empty_parameters() {
-        let parsed: DaemonReply = serde_json::from_str(r#"{"parameters": {}}"#).unwrap();
-        match parsed {
-            DaemonReply::Ok { parameters } => assert_eq!(parameters.message, ""),
-            DaemonReply::Err(_) => panic!("Expected Ok"),
-        }
-    }
-
-    #[test]
-    fn error_user_messages() {
-        assert_eq!(
-            DaemonError::TabNotFound { tab: "1".into() }.user_message(),
-            "Tab '1' not found"
-        );
-        assert_eq!(
-            DaemonError::PathNotFound {
-                tab: "1".into(),
-                path: "nav/home".into()
-            }
-            .user_message(),
-            "Path 'nav/home' not found in tab '1'"
-        );
-        assert_eq!(
-            DaemonError::NameInUse { name: "stocks".into() }.user_message(),
-            "Tab name 'stocks' already in use"
-        );
-    }
-
-    // -- format_hypermap tests ------------------------------------------------
-
-    #[test]
-    fn format_hypermap_simple_value() {
-        let value = json!({"price": 42});
-        let output = format_hypermap(&value, 0);
-        assert_eq!(output, "price: 42\n");
-    }
-
-    #[test]
-    fn format_hypermap_string_value() {
-        let value = json!({"name": "test"});
-        let output = format_hypermap(&value, 0);
-        assert_eq!(output, "name: test\n");
-    }
-
-    #[test]
-    fn format_hypermap_null_value() {
-        let value = json!({"status": null});
-        let output = format_hypermap(&value, 0);
-        assert_eq!(output, "status: null\n");
-    }
-
-    #[test]
-    fn format_hypermap_bool_value() {
-        let value = json!({"active": true});
-        let output = format_hypermap(&value, 0);
-        assert_eq!(output, "active: true\n");
-    }
-
-    #[test]
-    fn format_hypermap_nested_object() {
-        let value = json!({"nav": {"home": "/"} });
-        let output = format_hypermap(&value, 0);
-        // nav has children, so it gets /
-        assert_eq!(output, "nav/\n  home: /\n");
-    }
-
-    #[test]
-    fn format_hypermap_array() {
-        let value = json!({"items": [1, 2, 3]});
-        let output = format_hypermap(&value, 0);
-        // items has children (array), so it gets /
-        assert_eq!(output, "items/\n  [0]: 1\n  [1]: 2\n  [2]: 3\n");
-    }
-
-    #[test]
-    fn format_hypermap_control_no_children() {
-        // Control is an object with only "#" key containing type: "control"
-        let value = json!({"home": {"#": {"type": "control"}}});
-        let output = format_hypermap(&value, 0);
-        // Control with no children gets @ suffix (no bold without color flag)
-        assert_eq!(output, "home@\n");
-    }
-
-    #[test]
-    fn format_hypermap_control_with_color() {
-        // Control with color enabled
-        let value = json!({"home": {"#": {"type": "control"}}});
-        let output = format_hypermap_styled(&value, 0, true);
-        // Control with color gets bold
-        assert_eq!(output, "\x1b[1mhome@\x1b[0m\n");
-    }
-
-    #[test]
-    fn format_hypermap_control_with_children() {
-        // Control with additional children beyond "#"
-        let value = json!({"nav": {"#": {"type": "control"}, "label": "Home"}});
-        let output = format_hypermap(&value, 0);
-        // Control with children gets @/ suffix
-        assert_eq!(output, "nav@/\n  label: Home\n");
-    }
-
-    #[test]
-    fn format_hypermap_control_with_children_color() {
-        // Control with additional children beyond "#", with color
-        let value = json!({"nav": {"#": {"type": "control"}, "label": "Home"}});
-        let output = format_hypermap_styled(&value, 0, true);
-        // Control with children gets @/ suffix and bold
-        assert_eq!(output, "\x1b[1mnav@/\x1b[0m\n  label: Home\n");
-    }
-
-    #[test]
-    fn format_hypermap_skips_hash_key() {
-        let value = json!({"#": {"type": "control"}, "name": "test"});
-        let output = format_hypermap(&value, 0);
-        // "#" key should not appear in output
-        assert!(!output.contains("#"));
-        assert!(output.contains("name: test"));
-    }
-
-    #[test]
-    fn format_hypermap_with_indent() {
-        let value = json!({"a": 1});
-        let output = format_hypermap(&value, 2);
-        assert_eq!(output, "    a: 1\n");
-    }
+	#[test]
+	fn formats_the_view_as_a_tree() {
+		let view = json!({
+			"nav": { "home": { "#": { "type": "control" } } },
+			"todos": [{ "#": { "type": "control" }, "title": "Milk", "done": false }, "plain", []],
+			"form": { "#": { "type": "control" }, "title": "" },
+			"empty": {},
+			"n": 42,
+			"nothing": null,
+		});
+		assert_eq!(
+			format_view(&view, false),
+			"nav/\n  home@\ntodos/\n  [0]@/\n    title: Milk\n    done: false\n  [1]: plain\n  [2]/\nform@/\n  title: \nempty/\nn: 42\nnothing: null\n",
+		);
+		assert_eq!(format_view(&json!("text"), false), "text\n");
+		assert_eq!(format_view(&json!({ "go": { "#": { "type": "control" } } }), true), "\x1b[1mgo@\x1b[0m\n");
+	}
 }

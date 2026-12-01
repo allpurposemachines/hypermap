@@ -19,7 +19,7 @@ For documentation and getting started, visit
 | Directory | Description | Stack |
 | --------- | ----------- | ----- |
 | [polyfill](polyfill/) | The HyperMap user agent for web pages (`navigator.hypermap`) | [npmx](https://npmx.dev/package/@hypermap/polyfill) |
-| [mech_posix](mech_posix/) | CLI client & daemon using Servo | Rust |
+| [mech](mech/) | Mech, the native user agent: a CLI and daemon, with scripts in V8 | Rust |
 | [example_server](example_server/) | Example HyperMap services | Hono on Cloudflare Workers |
 | [explorer](explorer/) | Interactive HyperMap explorer UI | HTML |
 | [spec](spec/) | The HyperMap specification | Bikeshed |
