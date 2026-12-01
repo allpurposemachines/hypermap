@@ -75,19 +75,20 @@ There's nothing to serve to them beyond the JSON, but your responses need a few 
   `Access-Control-Allow-Methods` and `Access-Control-Allow-Headers`, naming `Authorization` explicitly, since `*` doesn't cover it.
 - `Referrer-Policy: no-referrer`: HyperMap user agents never send the `Referer` header.
 
-With Oak, that's one middleware:
+With [Hono](https://hono.dev), that's one middleware:
 
 ```javascript
-app.use(async (ctx, next) => {
-  ctx.response.headers.set('Access-Control-Allow-Origin', '*');
-  ctx.response.headers.set('Access-Control-Allow-Methods', '*');
-  ctx.response.headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type, *');
-  ctx.response.headers.set('Referrer-Policy', 'no-referrer');
-  if (ctx.request.method === 'OPTIONS') {
-    ctx.response.status = 204;
-    return;
+app.use(async (c, next) => {
+  if (c.req.method === 'OPTIONS') {
+    c.res = new Response(null, { status: 204 });
+  } else {
+    await next();
   }
-  await next();
+  c.res = new Response(c.res.body, c.res);
+  c.res.headers.set('Access-Control-Allow-Origin', '*');
+  c.res.headers.set('Access-Control-Allow-Methods', '*');
+  c.res.headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type, *');
+  c.res.headers.set('Referrer-Policy', 'no-referrer');
 });
 ```
 
@@ -298,6 +299,8 @@ A script can only see and change the node that declares it and everything below 
 It runs sandboxed, with no access to the client or its credentials, and its network requests are limited to the resource's origin and its own.
 Serve script files with `Access-Control-Allow-Origin: *`, like your resources.
 [Writing scripts](/docs/writing-scripts/) covers events, observers and the rest of the interface.
+
+The [example server](https://github.com/allpurposemachines/hypermap/tree/main/example_server) has the finished todo service, with forms for updating and deleting todos, validation errors, and a list per URL.
 
 When you're done, clean up:
 

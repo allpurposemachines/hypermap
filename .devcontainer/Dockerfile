@@ -1,8 +1,7 @@
 # Dev container for the whole HyperMap repo:
 #   - Rust (mech_posix: the `mech` client; the Servo-based `mechd` isn't
-#     supported here, as it's moving to Deno/V8, see issue #30)
-#   - Deno (example_server)
-#   - Node (www, Eleventy)
+#     supported here, as it's being replaced, see issue #30)
+#   - Node (www, polyfill, example_server with wrangler/workerd)
 #   - uv + Bikeshed (spec)
 #   - Caddy (local TLS dev server)
 #   - scdoc (mech man page), gh, Jujutsu (jj), Claude Code
@@ -40,9 +39,7 @@ RUN set -eux; \
 	rm "$file"; \
 	node --version; npm --version
 
-# Deno and uv, system-wide.
-RUN curl -fsSL https://deno.land/install.sh | DENO_INSTALL=/usr/local sh -s -- -y --no-modify-path \
-	&& deno --version
+# uv, system-wide.
 RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh \
 	&& uv --version
 
@@ -82,5 +79,4 @@ RUN mkdir -p \
 	/home/${USERNAME}/.local/share/caddy \
 	/home/${USERNAME}/.cargo/registry \
 	/home/${USERNAME}/.cargo/git \
-	/home/${USERNAME}/.cache/deno \
 	/home/${USERNAME}/.cache/ms-playwright

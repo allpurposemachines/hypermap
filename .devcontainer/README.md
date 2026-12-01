@@ -6,8 +6,7 @@ One container with every toolchain the repo needs:
 | ---- | ------- |
 | Rust (rustup stable) | `mech_posix` (`mech` client and lib tests) |
 | scdoc | `mech_posix` man page (`make`) |
-| Deno | `example_server` |
-| Node (major from `www/.nvmrc`) | `www` |
+| Node (major from `www/.nvmrc`) | `www`, `polyfill`, `example_server` (wrangler and workerd from npm) |
 | uv + Bikeshed | `spec` |
 | Caddy | local TLS dev server (`caddy run`) |
 | gh, Jujutsu (`jj`), Claude Code | version control, GitHub and agent work |
@@ -19,7 +18,7 @@ Container**. The first build takes a few minutes.
 
 The commands are the same as in [AGENTS.md](../AGENTS.md), except for
 `mech_posix`: the Servo-based `mechd` daemon isn't supported in the container,
-because it's moving to Deno/V8 (#30) and Servo needs a large set of native
+because it's being replaced by a native user agent (#30) and Servo needs a large set of native
 libraries. Build without the `daemon` feature:
 
 ```sh
@@ -48,7 +47,8 @@ at `/workspaces/hypermap`, so they resume across rebuilds too. The host's own
 `~/.claude` isn't shared, because its sessions are keyed by macOS paths.
 
 Named Docker volumes hold caches, which are fast on macOS and safe to delete:
-the Cargo registry, Deno's cache, `mech_posix/target` and `www/node_modules`.
+the Cargo registry, `mech_posix/target`, each package's `node_modules`, and
+Playwright's browsers.
 
 ## Jujutsu
 

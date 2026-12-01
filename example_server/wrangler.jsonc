@@ -1,0 +1,17 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "hypermap-examples",
+	"main": "src/index.js",
+	"compatibility_date": "2026-11-01",
+	// Scripts are static files, but every request goes through the worker
+	// first, so they get the same CORS headers as resources.
+	"assets": {
+		"directory": "./assets",
+		"binding": "ASSETS",
+		"run_worker_first": true
+	},
+	"durable_objects": {
+		"bindings": [{ "name": "TODO_LISTS", "class_name": "TodoList" }]
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["TodoList"] }]
+}

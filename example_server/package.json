@@ -1,0 +1,19 @@
+{
+	"name": "hypermap-examples",
+	"private": true,
+	"type": "module",
+	"description": "Example HyperMap services, on Cloudflare Workers with Hono",
+	"scripts": {
+		"dev": "wrangler dev --port 8000",
+		"deploy": "wrangler deploy",
+		"test": "vitest run"
+	},
+	"dependencies": {
+		"hono": "4.13.18"
+	},
+	"devDependencies": {
+		"@cloudflare/workers-types": "5.20261114.1",
+		"vitest": "5.1.2",
+		"wrangler": "4.162.0"
+	}
+}

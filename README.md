@@ -20,7 +20,7 @@ For documentation and getting started, visit
 | --------- | ----------- | ----- |
 | [polyfill](polyfill/) | The HyperMap user agent for web pages (`navigator.hypermap`) | [npmx](https://npmx.dev/package/@hypermap/polyfill) |
 | [mech_posix](mech_posix/) | CLI client & daemon using Servo | Rust |
-| [example_server](example_server/) | Demo server showcasing HyperMap features | Deno |
+| [example_server](example_server/) | Example HyperMap services | Hono on Cloudflare Workers |
 | [explorer](explorer/) | Interactive HyperMap explorer UI | HTML |
 | [spec](spec/) | The HyperMap specification | Bikeshed |
 | [www](www/) | Website ([hypermap.dev](https://www.hypermap.dev)) | Eleventy / Node |
@@ -28,7 +28,7 @@ For documentation and getting started, visit
 ## Development
 
 The easiest setup is the dev container in [.devcontainer](.devcontainer/),
-which has every toolchain the repo needs (Rust, Deno, Node, Bikeshed, Caddy,
+which has every toolchain the repo needs (Rust, Node, Bikeshed, Caddy,
 scdoc, gh, Jujutsu, Claude Code). Open the repo in VS Code with Docker running
 and choose **Reopen in Container**. See
 [.devcontainer/README.md](.devcontainer/README.md) for what persists across

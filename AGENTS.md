@@ -2,7 +2,7 @@
 
 ## Build & Run Commands
 - **Environment**: Everything below works inside the dev container (`.devcontainer/`), which is the supported setup
-- **Example server**: `deno run --allow-net --allow-read --watch=. example_server/app.ts`
+- **Example server**: `cd example_server && npm run dev` (wrangler, in workerd, on :8000); `npm test` runs its tests against the real worker
 - **Local dev server**: `caddy run` from repo root (serves the polyfill on :4000, proxies example server on :4001, both with TLS)
 - **Polyfill tests**: `cd polyfill && npm test` runs everything in Node, Chromium, Firefox and WebKit (Vitest + Playwright); `npm run test:node` is the fast loop. Property-based tests use fast-check; `HYPERMAP_RUNS=5000 npm test` runs them harder
 - **Polyfill benchmarks**: `cd polyfill && npm run bench`
@@ -29,12 +29,12 @@
 ## Architecture
 - **polyfill/**: `@hypermap/polyfill`, the browser user agent, shaped as a web platform API (`navigator.hypermap`, `HypermapFrame`, `Hypermap`, nodes, observers). Scripts run in opaque-origin sandboxed iframes, one realm per script URL, on replicas synced with the user agent's tree. Design: issue #36
 - **mech_posix/**: Mech, the native client (CLI and daemon)
-- **example_server/**: Demo Deno/Oak server showcasing HyperMap features
+- **example_server/**: Example HyperMap services: Hono on Cloudflare Workers, with a Durable Object per todo list
 - **explorer/**: Simple HTML explorer UI
 
 ## Code Style
 - **JS**: ES modules (`type: module`), no build step (except the generated sandbox bundle), classes extend EventTarget
-- **TypeScript (Deno)**: Use JSR imports, Oak framework for HTTP
+- **Example server**: plain JS modules, Hono for routing, Durable Objects for state
 - **Naming**: camelCase for variables/functions, PascalCase for classes
 - **Formatting**: Tabs for indentation in JS/TS
 - **Error handling**: Try/catch with console.log for errors in async code; the polyfill throws the errors a platform API would (`TypeError`, `DOMException` names like `NotFoundError`)
