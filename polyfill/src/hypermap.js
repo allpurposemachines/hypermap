@@ -24,9 +24,11 @@ const inactive = () => new DOMException('This Hypermap has been replaced by navi
 let activationOf;
 let setActivationOf;
 let markDiscarded;
+let setUrlOf;
 
 export class Hypermap extends HypermapEventTarget {
 	#root;
+	#url = null;
 	#activate = null;
 	#discarded = false;
 
@@ -48,10 +50,19 @@ export class Hypermap extends HypermapEventTarget {
 			hypermap.#discarded = true;
 			hypermap.#activate = null;
 		};
+		setUrlOf = (hypermap, url) => {
+			hypermap.#url = url;
+		};
 	}
 
 	get root() {
 		return this.#root;
+	}
+
+	// The resource's URL, which relative URLs resolve against; null for a
+	// Hypermap made directly rather than loaded.
+	get url() {
+		return this.#url;
 	}
 
 	get [eventParent]() {
@@ -180,3 +191,4 @@ const collectInputs = (control, data) => {
 export const setActivation = (hypermap, activate) => setActivationOf(hypermap, activate);
 export const activation = (hypermap) => activationOf(hypermap);
 export const discard = (hypermap) => markDiscarded(hypermap);
+export const setUrl = (hypermap, url) => setUrlOf(hypermap, url);

@@ -20,6 +20,8 @@ const browser = (name) => ({
 
 export default defineConfig({
 	test: {
+		// A HyperMap service on its own origin, for the user agent tests.
+		globalSetup: ['test/server.js'],
 		projects: [
 			{
 				extends: true,
