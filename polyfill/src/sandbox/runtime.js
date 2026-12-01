@@ -4,7 +4,29 @@
 
 import { HypermapInputEvent, HypermapUseEvent } from '../events.js';
 import { discard, Hypermap, setHooks, setUrl } from '../hypermap.js';
+import { HypermapList, HypermapMap, HypermapNode, HypermapValue } from '../nodes.js';
+import { HypermapMutationObserver, HypermapMutationRecord } from '../observer.js';
 import { Replica } from '../sync.js';
+
+// The Hypermap interface, which scripts get as globals. The user agent
+// interface (navigator.hypermap, HypermapFrame) is for pages only.
+export const scriptGlobals = {
+	Hypermap,
+	HypermapNode,
+	HypermapMap,
+	HypermapList,
+	HypermapValue,
+	HypermapUseEvent,
+	HypermapInputEvent,
+	HypermapMutationObserver,
+	HypermapMutationRecord,
+};
+
+export const installGlobals = (global = globalThis) => {
+	for (const [name, value] of Object.entries(scriptGlobals)) {
+		Object.defineProperty(global, name, { value, writable: true, configurable: true });
+	}
+};
 
 const errorFrom = ({ name, message }) => {
 	if (name === 'TypeError' || name === 'RangeError' || name === 'SyntaxError') {

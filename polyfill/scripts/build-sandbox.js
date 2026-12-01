@@ -57,7 +57,8 @@ const transform = (file, order, seen = new Set()) => {
 
 // Waits for the user agent's port, from the parent only, once.
 const bootstrap = `
-const { SandboxRuntime } = modules[${JSON.stringify(entry)}];
+const { installGlobals, SandboxRuntime } = modules[${JSON.stringify(entry)}];
+installGlobals();
 addEventListener('message', function connect(event) {
 	if (event.source !== parent || event.data?.type !== 'hypermap:connect' || !event.ports[0]) {
 		return;

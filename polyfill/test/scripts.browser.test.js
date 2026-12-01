@@ -50,6 +50,31 @@ describe('scripts in sandboxes', () => {
 		frame.close();
 	});
 
+	it('have the Hypermap interface as globals, but not the user agent interface', async () => {
+		const script = await scriptURL(`export default (hypermap) => {
+			hypermap.root.set('globals', [
+				'Hypermap', 'HypermapNode', 'HypermapMap', 'HypermapList', 'HypermapValue',
+				'HypermapUseEvent', 'HypermapInputEvent', 'HypermapMutationObserver', 'HypermapMutationRecord',
+				'HypermapFrame', 'HypermapUserAgent',
+			].filter((name) => typeof globalThis[name] === 'function').join());
+			hypermap.root.set('instance', String(hypermap.root instanceof HypermapMap));
+			hypermap.root.set('navigator', String('hypermap' in navigator));
+			new HypermapMutationObserver(() => {
+				hypermap.root.set('observed', true);
+			}).observe(hypermap.root.at('count'), { values: true });
+			hypermap.root.at('count').value = 1;
+		};`);
+		const frame = await openWith({ '#': { scripts: [script] }, count: 0 });
+		await until(() => frame.hypermap.node('/observed'));
+		expect(frame.hypermap.root.toSource()).toMatchObject({
+			globals: 'Hypermap,HypermapNode,HypermapMap,HypermapList,HypermapValue,HypermapUseEvent,HypermapInputEvent,HypermapMutationObserver,HypermapMutationRecord',
+			instance: 'true',
+			navigator: 'false',
+			observed: true,
+		});
+		frame.close();
+	});
+
 	it('get a realm per script URL, shared by its instances but not with other scripts', async () => {
 		const writer = await scriptURL(`let count = 0;
 			export default (hypermap) => {
