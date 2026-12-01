@@ -4,6 +4,7 @@ import activation from '../../conformance/activation.json' with { type: 'json' }
 import operations from '../../conformance/operations.json' with { type: 'json' };
 import parse from '../../conformance/parse.json' with { type: 'json' };
 import pointer from '../../conformance/pointer.json' with { type: 'json' };
+import resolve from '../../conformance/resolve.json' with { type: 'json' };
 import { Hypermap, HypermapList, HypermapMap, HypermapNode } from '../src/index.js';
 import { encode } from '../src/nodes.js';
 import { parsePointer } from '../src/pointer.js';
@@ -45,6 +46,15 @@ describe('conformance: pointers', () => {
 			} else {
 				same(parsePointer(path), tokens);
 			}
+		});
+	}
+});
+
+describe('conformance: resolving', () => {
+	const hypermap = new Hypermap(HypermapNode.from(resolve.source));
+	for (const { pointer: path, found } of resolve.cases) {
+		it(JSON.stringify(path), () => {
+			same(hypermap.node(path)?.toSource() ?? null, found);
 		});
 	}
 });

@@ -1,0 +1,21 @@
+{
+	"description": "Resolving a JSON Pointer against a tree built from source, as Hypermap.node() does: the source of the node found, or null if there's none. List indices must be canonical.",
+	"source": { "m": { "": "empty key", "a/b": 1, "m~n": 2 }, "l": [{ "x": true }, "second"], "v": "text", "0": "zero" },
+	"cases": [
+		{ "pointer": "", "found": { "m": { "": "empty key", "a/b": 1, "m~n": 2 }, "l": [{ "x": true }, "second"], "v": "text", "0": "zero" } },
+		{ "pointer": "/m/", "found": "empty key" },
+		{ "pointer": "/m/a~1b", "found": 1 },
+		{ "pointer": "/m/m~0n", "found": 2 },
+		{ "pointer": "/l/0/x", "found": true },
+		{ "pointer": "/l/1", "found": "second" },
+		{ "pointer": "/0", "found": "zero" },
+		{ "pointer": "/l/2", "found": null },
+		{ "pointer": "/l/01", "found": null },
+		{ "pointer": "/l/-", "found": null },
+		{ "pointer": "/l/+1", "found": null },
+		{ "pointer": "/l/x", "found": null },
+		{ "pointer": "/v/0", "found": null },
+		{ "pointer": "/missing", "found": null },
+		{ "pointer": "/m/a/b", "found": null }
+	]
+}

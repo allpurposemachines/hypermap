@@ -12,6 +12,7 @@ significant, and runners must keep it.
 | File | What it covers |
 |---|---|
 | `pointer.json` | JSON Pointer paths: `pointer` gives `tokens`, or an `error` name. |
+| `resolve.json` | Resolving a `pointer` against a tree built from the file's `source`: the source of the node `found`, or null. |
 | `parse.json` | Parsing a resource's `text` fetched from `url`: its `source`, `view`, node `encoding` (the realm protocol's snapshot) and `capabilities` by path, or an `error` name. |
 | `operations.json` | Applying one replica sync `op` to a tree built from `source`: the `result` source, or `error: true`, which leaves the tree unchanged. |
 | `activation.json` | The request for activating `control` in a parsed resource, after `edits` (attribute changes) and `inputs` (value changes): `method`, `url`, `headers` and `body`, or null. |

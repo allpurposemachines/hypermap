@@ -1,0 +1,11 @@
+[package]
+name = "mech_core"
+description = "Mech's user agent: the HyperMap tree, resources, navigation and the user agent's side of script realms. No JavaScript engine."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+indexmap.workspace = true
+serde_json.workspace = true
+url.workspace = true
