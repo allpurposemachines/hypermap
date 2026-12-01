@@ -1,19 +1,20 @@
 import Sentiment from 'https://esm.sh/sentiment';
 
-hypermap.addEventListener('input', () => {
-	const inputText = hypermap.at('input').value;
-	const sentiment = sentimentAsText(inputText);
-	hypermap.set('sentiment', new HypermapShim.ValueNode(sentiment));
-});
-
-function sentimentAsText(input) {
-	const sentiment = new Sentiment();
-	const sentimentScore = sentiment.analyze(input).comparative;
-	if (sentimentScore > 0.1) {
+const sentimentAsText = (analyser, input) => {
+	const score = analyser.analyze(input).comparative;
+	if (score > 0.1) {
 		return 'pos';
-	} else if (sentimentScore < -0.1) {
+	} else if (score < -0.1) {
 		return 'neg';
-	} else {
-		return 'neut'
 	}
-}
+	return 'neut';
+};
+
+// Updates the sentiment as the client types.
+export default (hypermap) => {
+	const analyser = new Sentiment();
+	hypermap.addEventListener('input', () => {
+		const text = hypermap.root.at('input').value ?? '';
+		hypermap.root.set('sentiment', sentimentAsText(analyser, String(text)));
+	});
+};

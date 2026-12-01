@@ -10,13 +10,14 @@ and order submission.
 From the repository root:
 
 ```sh
-MODE=DEV deno run --allow-net --allow-read --allow-env --watch=example_server/ example_server/app.ts
+deno run --allow-net --allow-read --watch=example_server/ example_server/app.ts
 ```
 
 The server starts on port 8000.
 
-In dev mode the shim is loaded from `localhost:4000`, so you will also need to
-serve the [shim](../shim/) directory locally — see its README.
+It serves HyperMap JSON with CORS and `Referrer-Policy` headers, and nothing
+else: open it with the [explorer](../explorer/), or any page using
+[`@hypermap/polyfill`](../polyfill/).
 
 ## License
 

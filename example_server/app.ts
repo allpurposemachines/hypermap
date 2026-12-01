@@ -1,24 +1,15 @@
-import { _common } from 'https://jsr.io/@std/path/0.210.0/_common/common.ts';
 import { Application, Router } from 'jsr:@oak/oak@12.6.3';
+
+// A HyperMap service serves JSON with a few headers, and nothing else: the
+// client brings its own user agent (see issue #36).
+const hypermapType = 'application/vnd.hypermap+json';
 
 const router = new Router();
 
-function template(body: unknown) {
-	const shimUrl = (Deno.env.get('MODE') === 'DEV')
-		? 'https://localhost:4000/src/index.js'
-		: 'https://cdn.jsdelivr.net/npm/@hypermap/shim@0.7.0/+esm';
-	return `<!DOCTYPE html>
-		<html>
-			<head>
-				<title>HyperMap Demo!</title>
-				<script type="module" src="${shimUrl}"></script>
-			</head>
-			<body>
-				<pre>${JSON.stringify(body)}</pre>
-			</body>
-		</html>
-	`;
-}
+const respond = (ctx: { response: { type?: string; body?: unknown } }, body: unknown) => {
+	ctx.response.type = hypermapType;
+	ctx.response.body = JSON.stringify(body);
+};
 
 const nav = {
 	home: {
@@ -42,24 +33,23 @@ router
 				}
 			}
 		};
-		ctx.response.body = template({ nav, ...index });
+		respond(ctx, { nav, ...index });
 	})
 	.get('/sentiment/', (ctx) => {
 		const body = {
 			'#': {
-				scripts: ['/sentiment.js'],
-				editable: ['input']
+				scripts: ['/sentiment.js']
 			},
-			input: null,
+			input: '',
 			sentiment: null
 		};
-		ctx.response.body = template({ nav, ...body });
+		respond(ctx, { nav, ...body });
 	})
 	.get('/stocks/', (ctx) => {
 		const submitOrder = (ticker: string) => ({
 			'#': {
 				href: ticker + '/orders/',
-				method: 'post'
+				method: 'POST'
 			},
 			quantity: 0
 		});
@@ -96,7 +86,7 @@ router
 			}
 		};
 
-		ctx.response.body = template({ nav, ...body });
+		respond(ctx, { nav, ...body });
 	})
 	.post('/stocks/:ticker/orders/', async (ctx) => {
 		const body = await ctx.request.body().value;
@@ -107,6 +97,7 @@ router
 		ctx.response.redirect(
 			`/stocks/${data.ticker}/currentOrder/?quantity=${data.quantity}`
 		);
+		ctx.response.status = 303;
 	})
 	.get('/stocks/:ticker/currentOrder/', (ctx) => {
 		const quantity = ctx.request.url.searchParams.get('quantity');
@@ -119,10 +110,26 @@ router
 			status: 'submitted'
 		};
 
-		ctx.response.body = template({ nav, ...body });
+		respond(ctx, { nav, ...body });
 	});
 
 const app = new Application();
+
+// What every HyperMap service sends: CORS for resources and scripts (and
+// answers to preflights, which JSON bodies and capabilities trigger), and no
+// referrers.
+app.use(async (ctx, next) => {
+	ctx.response.headers.set('Access-Control-Allow-Origin', '*');
+	ctx.response.headers.set('Access-Control-Allow-Methods', '*');
+	// The wildcard doesn't cover Authorization, so it's named.
+	ctx.response.headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type, *');
+	ctx.response.headers.set('Referrer-Policy', 'no-referrer');
+	if (ctx.request.method === 'OPTIONS') {
+		ctx.response.status = 204;
+		return;
+	}
+	await next();
+});
 
 app.use(router.routes());
 

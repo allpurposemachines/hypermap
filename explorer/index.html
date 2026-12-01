@@ -402,88 +402,99 @@
 	</div>
 
 	<script type="module">
-		import 'https://cdn.jsdelivr.net/npm/@hypermap/mech@0.10.0/+esm';
+		// The polyfill: the local copy (served by `caddy run`) when developing,
+		// otherwise the published package.
+		const local = ['localhost', '127.0.0.1', ''].includes(location.hostname);
+		await import(local
+			? 'https://localhost:4000/src/global.js'
+			: 'https://cdn.jsdelivr.net/npm/@hypermap/polyfill@0.1.0/src/global.js');
 
-		// State management
+		const frames = [];
 		let activeTabIndex = -1;
-		const tabChangeListeners = new Map();
 		let isResizing = false;
 
-		// Initialize
-		document.addEventListener('DOMContentLoaded', () => {
-			document.getElementById('urlForm').addEventListener('submit', handleUrlSubmit);
+		const pointer = (path) => path.map((token) => `/${String(token).replaceAll('~', '~0').replaceAll('/', '~1')}`).join('');
 
-			// Set up sidebar resizing
-			const resizer = document.querySelector('.sidebar-resizer');
-			const sidebar = document.querySelector('.sidebar');
+		document.getElementById('urlForm').addEventListener('submit', handleUrlSubmit);
 
-			resizer.addEventListener('mousedown', (e) => {
-				isResizing = true;
-				document.addEventListener('mousemove', handleResize);
-				document.addEventListener('mouseup', stopResize);
-				e.preventDefault();
-			});
+		// Sidebar resizing
+		const resizer = document.querySelector('.sidebar-resizer');
+		const sidebar = document.querySelector('.sidebar');
 
-			function handleResize(e) {
-				if (!isResizing) return;
-				const newWidth = e.clientX;
-				if (newWidth >= 200 && newWidth <= 500) {
-					sidebar.style.width = newWidth + 'px';
-				}
-			}
-
-			function stopResize() {
-				isResizing = false;
-				document.removeEventListener('mousemove', handleResize);
-				document.removeEventListener('mouseup', stopResize);
-			}
-
-			renderTabs();
+		resizer.addEventListener('mousedown', (e) => {
+			isResizing = true;
+			document.addEventListener('mousemove', handleResize);
+			document.addEventListener('mouseup', stopResize);
+			e.preventDefault();
 		});
+
+		function handleResize(e) {
+			if (!isResizing) return;
+			const newWidth = e.clientX;
+			if (newWidth >= 200 && newWidth <= 500) {
+				sidebar.style.width = newWidth + 'px';
+			}
+		}
+
+		function stopResize() {
+			isResizing = false;
+			document.removeEventListener('mousemove', handleResize);
+			document.removeEventListener('mouseup', stopResize);
+		}
+
+		renderTabs();
 
 		async function handleUrlSubmit(e) {
 			e.preventDefault();
 			const raw = document.getElementById('urlInput').value.trim();
 			if (raw) {
 				const url = new URL(raw.includes('://') ? raw : 'https://' + raw);
-				await openTab(url.href);
 				document.getElementById('urlInput').value = '';
+				try {
+					await openTab(url.href);
+				} catch (error) {
+					showError(error);
+				}
 			}
 		}
 
+		function showError(error) {
+			const content = document.getElementById('tabContent');
+			const message = document.createElement('div');
+			message.className = 'empty-state';
+			message.textContent = `Couldn't open that: ${error.message}`;
+			content.replaceChildren(message);
+		}
+
 		async function openTab(url) {
-			const tab = await Mech.open(url);
-			const tabIndex = Mech.tabs.length - 1;
-
-			// Set up change listener
-			const listener = () => {
-				if (activeTabIndex === tabIndex) {
-					renderTabContent(tab);
-					}
-			}
-			tab.addEventListener('changed', listener);
-			tabChangeListeners.set(tabIndex, listener);
-
-			renderTabs();
-			selectTab(tabIndex);
-
-			// Initial render with timeout
-			setTimeout(() => {
-				if (activeTabIndex === tabIndex) {
-					renderTabContent(tab);
+			const frame = await navigator.hypermap.open(url);
+			const entry = { frame, observer: null };
+			const rerender = () => {
+				if (frames[activeTabIndex] === entry) {
+					renderTabContent(entry);
 				}
-			}, 100);
+			};
+			// Re-render on changes to the tree, and watch each new tree after
+			// navigation.
+			const watch = () => {
+				entry.observer?.disconnect();
+				entry.observer = new HypermapMutationObserver(rerender);
+				entry.observer.observe(frame.hypermap.root, { children: true, values: true, attributes: true, subtree: true });
+				renderTabs();
+				rerender();
+			};
+			frame.addEventListener('navigate', watch);
+			frame.addEventListener('error', (event) => console.error(event.message));
+			frames.push(entry);
+			watch();
+			selectTab(frames.length - 1);
 		}
 
 		function selectTab(index) {
 			activeTabIndex = index;
 			renderTabs();
-			if (index >= 0 && index < Mech.tabs.length) {
-				renderTabContent(Mech.tabs[index]);
-			}
-			// Update debug view if open
-			if (debugPanelOpen) {
-				updateDebugView();
+			if (index >= 0 && index < frames.length) {
+				renderTabContent(frames[index]);
 			}
 			// Close mobile drawer
 			document.getElementById('sidebarToggle').checked = false;
@@ -493,53 +504,25 @@
 			if (e) {
 				e.stopPropagation();
 			}
+			const [entry] = frames.splice(index, 1);
+			entry.observer?.disconnect();
+			entry.frame.close();
 
-			// Remove listener
-			const listener = tabChangeListeners.get(index);
-			if (listener) {
-				const tab = Mech.tabs[index];
-				if (tab) {
-					tab.removeEventListener('changed', listener);
-				}
-				tabChangeListeners.delete(index);
-			}
-
-			// Remove tab using Mech.closeTab
-			const tab = Mech.tabs[index];
-			if (tab) {
-				Mech.closeTab(tab);
-			}
-
-			// Update all listener mappings since indices have shifted
-			const newListeners = new Map();
-			tabChangeListeners.forEach((listener, oldIndex) => {
-				if (oldIndex > index) {
-					newListeners.set(oldIndex - 1, listener);
-				} else if (oldIndex < index) {
-					newListeners.set(oldIndex, listener);
-				}
-			});
-			tabChangeListeners.clear();
-			newListeners.forEach((listener, idx) => {
-				tabChangeListeners.set(idx, listener);
-			});
-
-			// Adjust active tab
-			if (activeTabIndex >= Mech.tabs.length) {
-				activeTabIndex = Mech.tabs.length - 1;
+			if (activeTabIndex >= frames.length) {
+				activeTabIndex = frames.length - 1;
 			} else if (activeTabIndex > index) {
 				activeTabIndex--;
 			}
 
 			renderTabs();
 			if (activeTabIndex >= 0) {
-				renderTabContent(Mech.tabs[activeTabIndex]);
+				renderTabContent(frames[activeTabIndex]);
 			} else {
 				document.getElementById('tabContent').innerHTML = `
-										<div class="empty-state">
-												No tabs open. Enter a HyperMap URL to get started.
-										</div>
-								`;
+					<div class="empty-state">
+						No tabs open. Enter a HyperMap URL to get started.
+					</div>
+				`;
 			}
 		}
 
@@ -547,19 +530,18 @@
 			const tabList = document.getElementById('tabList');
 			tabList.innerHTML = '';
 
-			Mech.tabs.forEach((tab, index) => {
+			frames.forEach(({ frame }, index) => {
 				const tabEl = document.createElement('div');
 				tabEl.className = `tab-item ${activeTabIndex === index ? 'active' : ''}`;
 				tabEl.onclick = () => selectTab(index);
 
-				const parsed = new URL(tab.url);
-				const displayUrl = parsed.host + parsed.pathname + parsed.search + parsed.hash;
-
+				const parsed = new URL(frame.url);
 				const tabInfo = document.createElement('div');
 				tabInfo.className = 'tab-info';
-				tabInfo.innerHTML = `
-										<div class="tab-url">${displayUrl}</div>
-								`;
+				const tabUrl = document.createElement('div');
+				tabUrl.className = 'tab-url';
+				tabUrl.textContent = parsed.host + parsed.pathname + parsed.search + parsed.hash;
+				tabInfo.appendChild(tabUrl);
 
 				const closeButton = document.createElement('button');
 				closeButton.className = 'tab-close';
@@ -572,15 +554,15 @@
 			});
 		}
 
-		function renderTabContent(tab) {
+		function renderTabContent({ frame }) {
 			const content = document.getElementById('tabContent');
 
-			if (!tab.hypermap) {
+			if (!frame.hypermap) {
 				content.innerHTML = `
-										<div class="empty-state">
-												Loading...
-										</div>
-								`;
+					<div class="empty-state">
+						Loading...
+					</div>
+				`;
 				return;
 			}
 
@@ -599,7 +581,8 @@
 			}
 
 			content.innerHTML = '';
-			content.appendChild(renderHypermap(tab.hypermap, []));
+			// The explorer renders the view, as a client would.
+			content.appendChild(renderHypermap(frame.hypermap.toJSON(), []));
 
 			// Restore focus if needed
 			if (focusPath) {
@@ -615,6 +598,14 @@
 			}
 		}
 
+		function activeHypermap() {
+			return frames[activeTabIndex]?.frame.hypermap ?? null;
+		}
+
+		function use(path) {
+			activeHypermap()?.use(pointer(path)).catch((error) => console.error(error));
+		}
+
 		function renderHypermap(hypermap, path) {
 			// Check for control type first
 			const metadata = hypermap['#'] || {};
@@ -628,10 +619,7 @@
 				link.textContent = path[path.length - 1] || 'Control';
 				link.onclick = (e) => {
 					e.preventDefault();
-					if (activeTabIndex >= 0) {
-						const tab = Mech.tabs[activeTabIndex];
-						tab.use(path);
-					}
+					use(path);
 				};
 				return link;
 			}
@@ -654,7 +642,7 @@
 					const input = document.createElement('input');
 					input.type = 'text';
 					input.value = hypermap[key] !== null && hypermap[key] !== undefined ? hypermap[key].toString() : '';
-					input.dataset.path = JSON.stringify(path.concat([key]));
+					input.dataset.path = pointer(path.concat([key]));
 					input.addEventListener('input', handleValueChange);
 					label.appendChild(input);
 
@@ -668,10 +656,7 @@
 
 				form.onsubmit = (e) => {
 					e.preventDefault();
-					if (activeTabIndex >= 0) {
-						const tab = Mech.tabs[activeTabIndex];
-						tab.use(path);
-					}
+					use(path);
 				};
 
 				container.appendChild(form);
@@ -715,7 +700,7 @@
 					const input = document.createElement('input');
 					input.type = 'text';
 					input.value = value !== null && value !== undefined ? value.toString() : '';
-					input.dataset.path = JSON.stringify(path.concat([key]));
+					input.dataset.path = pointer(path.concat([key]));
 					input.addEventListener('input', handleValueChange);
 					label.appendChild(input);
 
@@ -731,7 +716,7 @@
 						const ul = document.createElement('ul');
 						value.forEach((item, index) => {
 							const li = document.createElement('li');
-							li.appendChild(renderHypermap(item, path.concat([key, index.toString()])));
+							li.appendChild(renderHypermap(item, path.concat([key, index])));
 							ul.appendChild(li);
 						});
 						field.appendChild(ul);
@@ -746,19 +731,27 @@
 			return container;
 		}
 
-		function handleValueChange(e) {
-			const path = JSON.parse(e.target.dataset.path);
-			const value = e.target.value;
-
-			if (activeTabIndex >= 0) {
-				const tab = Mech.tabs[activeTabIndex];
-				tab.input(path, value);
+		// Keeps the value's type: numbers stay numbers and booleans booleans
+		// while the text parses as one.
+		function typedValue(current, text) {
+			if (typeof current === 'number' && text.trim() !== '' && Number.isFinite(Number(text))) {
+				return Number(text);
 			}
+			if (typeof current === 'boolean' && (text === 'true' || text === 'false')) {
+				return text === 'true';
+			}
+			if (current === null && text === '') {
+				return null;
+			}
+			return text;
 		}
 
-		async function handleFetch(href) {
-			console.log('Fetch:', href);
-			await openTab(href);
+		function handleValueChange(e) {
+			const hypermap = activeHypermap();
+			const node = hypermap?.node(e.target.dataset.path);
+			if (node) {
+				hypermap.input(node, typedValue(node.value, e.target.value)).catch((error) => console.error(error));
+			}
 		}
 	</script>
 </body>

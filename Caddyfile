@@ -1,6 +1,6 @@
 localhost:4000 {
 	file_server
-	root shim
+	root polyfill
 	tls internal
 	header Access-Control-Allow-Origin *
 }

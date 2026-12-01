@@ -25,15 +25,12 @@ A user agent for HyperMap. Runs as a Posix daemon with a CLI.
 
 ## Browser support
 
-HyperMap in today’s browsers. A client library for pages, plus a small server
-component every service runs alongside its resources. Temporary, until browsers
-support HyperMap natively.
+HyperMap in today’s browsers. A polyfill any page can include, shaped as the
+interface browsers could one day provide natively. Services need nothing beyond
+their JSON and a few headers.
 
 <div class="artifact-callouts">
-  <a href="https://npmx.dev/package/@hypermap/shim" class="artifact">
-    <strong>browser shim (server)</strong> <span>v0.7.0</span>
-  </a>
-  <a href="https://npmx.dev/package/@hypermap/mech" class="artifact">
-    <strong>browser shim (client)</strong> <span>v0.10.0</span>
+  <a href="https://npmx.dev/package/@hypermap/polyfill" class="artifact">
+    <strong>@hypermap/polyfill</strong> <span>v0.1.0</span>
   </a>
 </div>

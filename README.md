@@ -5,9 +5,11 @@
 each other, forming a tree where values change, events bubble up, and JavaScript
 ships from the server and runs on the client in isolation.
 
-**Mech** is the client that speaks it — available for browser environments or as
-a POSIX daemon. There's no separate spec to write and no client to generate —
-each resource describes itself, and Mech understands them all.
+**Mech** is the native client that speaks it, a POSIX daemon and CLI. In
+browsers, **@hypermap/polyfill** provides the same user agent to any page, as an
+interface browsers could one day provide natively. There's no separate spec to
+write and no client to generate — each resource describes itself, and the user
+agent understands them all.
 
 For documentation and getting started, visit
 [hypermap.dev/docs](https://www.hypermap.dev/docs/).
@@ -16,8 +18,7 @@ For documentation and getting started, visit
 
 | Directory | Description | Stack |
 | --------- | ----------- | ----- |
-| [shim](shim/) | Browser parser & runtime for HyperMap | [npmx](https://npmx.dev/package/@hypermap/shim) |
-| [mech_browser](mech_browser/) | Browser client library for HyperMap services | [npmx](https://npmx.dev/package/@hypermap/mech) |
+| [polyfill](polyfill/) | The HyperMap user agent for web pages (`navigator.hypermap`) | [npmx](https://npmx.dev/package/@hypermap/polyfill) |
 | [mech_posix](mech_posix/) | CLI client & daemon using Servo | Rust |
 | [example_server](example_server/) | Demo server showcasing HyperMap features | Deno |
 | [explorer](explorer/) | Interactive HyperMap explorer UI | HTML |
@@ -44,14 +45,15 @@ cross-origin in mind. Start Caddy from the repo root:
 caddy run
 ```
 
-This serves the shim on `localhost:4000` and reverse-proxies the example server
-on `localhost:4001`, both with TLS.
+This serves the polyfill on `localhost:4000` (which the explorer loads when run
+locally) and reverse-proxies the example server on `localhost:4001`, both with
+TLS.
 
 See [AGENTS.md](AGENTS.md) for build commands and code style guidelines.
 
 ## Status
 
-Both the HyperMap standard and Mech are in prototype stage. Expect significant
+The HyperMap standard, the polyfill and Mech are all in prototype stage. Expect significant
 changes!
 
 ## Contributing

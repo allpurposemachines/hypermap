@@ -64,40 +64,40 @@ The todos resource currently returns a bare array, so we'll wrap it:
 
 That's all you need for a compliant HyperMap service — update the content type and ensure the top level is an object.
 
-### HTML Delivery
+### Browser Access
 
-Clients that request `application/vnd.hypermap+json` get the raw JSON response above.
-But HyperMap services should also support browser-based user agents.
-When a client accepts `text/html`, the server wraps the same JSON in an HTML document that loads a user agent script (often called the "shim").
-The shim parses the embedded JSON, constructs the HyperMap node tree, and manages its lifecycle:
+Browser-based user agents, such as pages using [`@hypermap/polyfill`](https://npmx.dev/package/@hypermap/polyfill) or the [explorer](/explorer/), fetch your resources directly from other origins.
+There's nothing to serve to them beyond the JSON, but your responses need a few headers:
+
+- `Access-Control-Allow-Origin: *` on resources **and on script files**, so pages on any origin can read them.
+  HyperMap has no ambient authority (no cookies, no trust in network location), so this exposes nothing a direct request couldn't get.
+- Answers to CORS preflight (`OPTIONS`) requests, which browsers send before activating a control with a JSON body or a capability:
+  `Access-Control-Allow-Methods` and `Access-Control-Allow-Headers`, naming `Authorization` explicitly, since `*` doesn't cover it.
+- `Referrer-Policy: no-referrer`: HyperMap user agents never send the `Referer` header.
+
+With Oak, that's one middleware:
 
 ```javascript
-function template(body) {
-  return `<!DOCTYPE html>
-    <html>
-      <head>
-        <script type="module"
-          src="https://cdn.jsdelivr.net/npm/@hypermap/shim@0.7.0/+esm">
-        </script>
-      </head>
-      <body>
-        <pre>${JSON.stringify(body)}</pre>
-      </body>
-    </html>
-  `;
-}
+app.use(async (ctx, next) => {
+  ctx.response.headers.set('Access-Control-Allow-Origin', '*');
+  ctx.response.headers.set('Access-Control-Allow-Methods', '*');
+  ctx.response.headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type, *');
+  ctx.response.headers.set('Referrer-Policy', 'no-referrer');
+  if (ctx.request.method === 'OPTIONS') {
+    ctx.response.status = 204;
+    return;
+  }
+  await next();
+});
 ```
 
-Your endpoint returns `template({ todos: [...] })` when the client accepts HTML.
-This gives you two representations of the same resource: raw JSON for programmatic clients, and an HTML host for browser-based user agents.
-Because the response depends on the `Accept` header, send `Vary: Accept` with both, so caches never serve one in place of the other.
-Also send `Referrer-Policy: no-referrer`: HyperMap user agents never send the `Referer` header.
+If you also serve HTML for people at the same URLs, choose by the `Accept` header and send `Vary: Accept`, so caches never serve one in place of the other.
 
 ## Mech
 
 There are two common ways to consume a REST API: manually hit HTTP endpoints and parse responses, or use a service-specific SDK.
 HyperMap introduces a third option: **mech**, a universal client for any HyperMap service.
-Mech is available as a browser client with a JavaScript interface, or as a POSIX daemon and CLI.
+Mech is a POSIX daemon and CLI; in browsers, [`@hypermap/polyfill`](https://npmx.dev/package/@hypermap/polyfill) provides the same user agent as a JavaScript interface.
 We'll use the CLI here.
 
 Start the daemon, then open your service:

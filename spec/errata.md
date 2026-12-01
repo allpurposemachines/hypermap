@@ -1,77 +1,52 @@
-# Spec Errata — Implementation Gaps
+# Spec Errata
 
-Where the current implementation (`shim/`) diverges from the spec.
+Where the spec (`index.bs`) and the browser user agent (`polyfill/`,
+`@hypermap/polyfill`) differ. Since issue #36, the polyfill is ahead: most
+items are spec text to update, not implementation gaps.
 
-## Scripts
+## Spec text to update (decided in #36)
 
-- **Script scoping**: The spec says each script's `hypermap` global references
-  the declaring MapNode. The implementation sets `globalThis.hypermap` to the
-  root Hypermap for all scripts.
+- **Delivery:** "Browser-Based User Agents" still requires HTML delivery and a
+  server-side shim. Services now serve JSON with CORS, preflight answers and
+  `Referrer-Policy`; the user agent is a library in the embedding page.
+- **Interfaces:** the IDL describes `Hypermap extends MapNode` with
+  `fromJSON()`, `start()`, `document`, `nodeFromPath()` and array paths. The
+  polyfill has `Hypermap` (not a node, with a `root` of any type and a `url`),
+  `HypermapMap`/`HypermapList`/`HypermapValue`, JSON Pointer paths,
+  asynchronous `input()` and `use(path, data)`, `HypermapNode.from()`,
+  `toJSON()` as the view and `toSource()` as the lossless form, iteration,
+  `key`/`path`, and attribute methods. The user agent interface
+  (`navigator.hypermap`, `HypermapFrame`) isn't in the spec at all.
+- **Events:** `mutation` events on `window` are gone, replaced by
+  `HypermapMutationObserver`. `beforeinput` is new; `use` and `input` events
+  have their own classes and no `detail.target`.
+- **Scripts:** a script is now a module whose default export is called for each
+  node that declares it, with a scoped `Hypermap` and an `AbortSignal`, rather
+  than a module with a `hypermap` global. Scripts may be declared on lists and
+  values (through `children`), not only maps. They run in opaque-origin
+  sandboxes, one realm per script URL, on replicas of their subtrees.
+- **Security:** the Credential Model still says user agent requests should
+  carry cookies, which #33 reverses. Capabilities aren't in the spec yet.
+- **Control activation:** how GET form data becomes query parameters (nested
+  values as JSON text, `null` as an empty string); error responses with a
+  HyperMap body are shown with their status; 204/205 don't navigate; history
+  traversal fetches again.
 
-- **Scripts on any MapNode**: The spec allows `scripts` on any MapNode. The
-  implementation only loads scripts from the root Hypermap node.
+## Implementation gaps
 
-- **Reactive script loading**: The spec says mutations to a node's `attributes`
-  (e.g., modifying the `scripts` array) trigger script loading. The
-  implementation exposes `attributes` as a readable object but does not
-  observe mutations to it — changes have no effect at runtime.
-
-- **Script cancellation on node removal**: The spec says pending script loads
-  are cancelled when a node is removed. Not implemented.
-
-- **Script isolation**: The spec recommends isolating script execution contexts
-  (e.g., SES compartments). Not implemented — all scripts share `globalThis`.
-
-## Fetching and Navigation
-
-- **Activation as the `use` default action**: The spec makes activation the
-  default action of the `use` event, so any listener can cancel it. The
-  implementation activates from a `window` listener registered when the shim
-  loads, so a later `window` listener that calls `preventDefault()` runs too
-  late to stop the request. Listeners on nodes work as specified.
-
-- **Form response handling**: The spec describes handling both redirect (3xx)
-  and direct (2xx) responses. The implementation only handles redirects
-  (navigates to `response.url`).
-
-## Data Model
-
-- **Navigation relation types**: The spec lets user agents offer commands for
-  following `next`, `prev`, `up`, `collection` and `item`. Neither the shim
-  nor Mech offers any yet, which the spec allows.
-
-- **`Hypermap.document`**: The spec defines a `document` attribute on Hypermap
-  referencing the host Document. Not implemented.
-
-- **Event capture phase**: The spec defines full DOM event dispatch (capture,
-  target, bubble phases). The implementation only dispatches in the bubble
-  phase — listeners registered with `capture: true` are never invoked.
-
-- **Mutation event target**: The spec dispatches mutation events on `window`.
-  This matches the implementation but the spec notes this may change to
-  dispatch on the modified node with bubbling.
-
-- **`CollectionNode` shared members**: The spec defines CollectionNode with
-  shared members (`size`, `toJSON()`, `toView()`). The implementation has an
-  empty class — shared members need to be pulled up from MapNode/ListNode.
-
-- **No iteration protocol**: Neither MapNode nor ListNode expose `keys()`,
-  `entries()`, `forEach()`, or `Symbol.iterator`. Scripts access `innerMap`
-  directly to iterate.
-
-## Security
-
-- **Script credential stripping**: The spec says script-initiated requests
-  (fetch, WebSocket, etc.) SHOULD NOT include cookies or Authorization
-  headers. The implementation uses default `fetch()` behavior in scripts,
-  which includes cookies for same-origin requests. (`Referer` is handled:
-  the shim sets a `no-referrer` policy for the document, though a script
-  can still override it per request.)
-
-- **`parentNode` traversal**: The spec says scripts must not traverse above
-  their declaring node. The implementation exposes `parentNode` with no
-  restriction — any script can walk to the root.
-
-- **No `window`/`document` isolation**: The spec says scripts should not have
-  direct access to `window` or `document`. The implementation runs scripts in
-  the page's global scope with full access to everything.
+- **Provided APIs:** scripts don't yet get the user agent's storage, locks or
+  broadcast channel (#36). They have the APIs of an opaque sandbox.
+- **Sandbox URL:** sandboxes always use `srcdoc`; the option to load them from
+  a separate site for process isolation outside Chrome isn't implemented.
+- **Capabilities:** only string (default-profile) capabilities are presented,
+  as `Authorization: Biscuit <token>`; no binding, signing or narrowing (#33).
+- **Concurrent list edits:** replica sync converges but doesn't transform
+  indices, so a script's concurrent insert can land at a different place than
+  intended.
+- **Attributes of list items:** lists and values inside lists can be given
+  attributes in the model, but no serialisation can carry them, so they're
+  lost by `toSource()`.
+- **Navigation relation types:** no commands for following `next`, `prev`,
+  `up`, `collection` or `item` yet, which the spec allows.
+- **Transient observers:** mutation observers don't follow nodes after they're
+  removed from an observed subtree, as the DOM's do until the next delivery.

@@ -42,7 +42,7 @@
 
 	"forwardPorts": [4000, 4001, 8000, 8080],
 	"portsAttributes": {
-		"4000": { "label": "Caddy: shim (TLS)", "protocol": "https" },
+		"4000": { "label": "Caddy: polyfill (TLS)", "protocol": "https" },
 		"4001": { "label": "Caddy: example server (TLS)", "protocol": "https" },
 		"8000": { "label": "Example server" },
 		"8080": { "label": "Eleventy (www)" }
