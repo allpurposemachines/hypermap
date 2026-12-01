@@ -1,0 +1,61 @@
+{
+	"description": "Replica sync operations (see spec/realm-protocol.md), applied to a tree built from source. A case with an error leaves the tree unchanged, and the user agent answers it with a nack.",
+	"cases": [
+		{ "name": "value", "source": { "a": 1 }, "op": { "t": "value", "p": ["a"], "v": 2 }, "result": { "a": 2 } },
+		{ "name": "value to null", "source": { "a": 1 }, "op": { "t": "value", "p": ["a"], "v": null }, "result": { "a": null } },
+		{ "name": "value on a map", "source": { "a": {} }, "op": { "t": "value", "p": ["a"], "v": 2 }, "error": true },
+		{ "name": "value that isn't a primitive", "source": { "a": 1 }, "op": { "t": "value", "p": ["a"], "v": { "x": 1 } }, "error": true },
+		{ "name": "value in a list", "source": { "l": [1, 2] }, "op": { "t": "value", "p": ["l", 1], "v": 3 }, "result": { "l": [1, 3] } },
+
+		{ "name": "attr set", "source": { "a": {} }, "op": { "t": "attr", "p": ["a"], "name": "href", "v": "/x" }, "result": { "a": { "#": { "href": "/x" } } } },
+		{ "name": "attr remove", "source": { "a": { "#": { "href": "/x" } } }, "op": { "t": "attr", "p": ["a"], "name": "href", "remove": true }, "result": { "a": {} } },
+		{ "name": "attr on a list", "source": { "l": [] }, "op": { "t": "attr", "p": ["l"], "name": "rels", "v": ["item"] }, "result": { "#": { "children": { "l": { "rels": ["item"] } } }, "l": [] } },
+		{ "name": "attr with an invalid value", "source": { "a": {} }, "op": { "t": "attr", "p": ["a"], "name": "method", "v": "NOT A TOKEN" }, "error": true },
+		{ "name": "attr capability", "source": { "a": { "#": { "href": "/x" } } }, "op": { "t": "attr", "p": ["a"], "name": "capability", "v": "stolen" }, "error": true },
+		{ "name": "attr children", "source": { "a": {} }, "op": { "t": "attr", "p": ["a"], "name": "children", "v": {} }, "error": true },
+		{ "name": "attr without a name", "source": { "a": {} }, "op": { "t": "attr", "p": ["a"], "v": 1 }, "error": true },
+
+		{ "name": "set a new key", "source": { "a": 1 }, "op": { "t": "set", "p": [], "k": "b", "n": [2, null, true] }, "result": { "a": 1, "b": true } },
+		{ "name": "set an existing key keeps its place", "source": { "a": 1, "b": 2 }, "op": { "t": "set", "p": [], "k": "a", "n": [1, null, [[2, null, "x"]]] }, "result": { "a": ["x"], "b": 2 } },
+		{ "name": "set a subtree with attributes", "source": {}, "op": { "t": "set", "p": [], "k": "go", "n": [0, { "href": "/x" }, [["l", [1, { "rels": ["item"] }, []]]]] }, "result": { "go": { "#": { "href": "/x", "children": { "l": { "rels": ["item"] } } }, "l": [] } } },
+		{ "name": "set reads attributes as from a resource", "source": {}, "op": { "t": "set", "p": [], "k": "a", "n": [0, { "href": 1, "capability": "t", "children": {}, "other": 1 }, []] }, "result": { "a": { "#": { "other": 1 } } } },
+		{ "name": "set #", "source": {}, "op": { "t": "set", "p": [], "k": "#", "n": [2, null, 1] }, "error": true },
+		{ "name": "set with a number key", "source": {}, "op": { "t": "set", "p": [], "k": 0, "n": [2, null, 1] }, "error": true },
+		{ "name": "set on a list", "source": { "l": [] }, "op": { "t": "set", "p": ["l"], "k": "a", "n": [2, null, 1] }, "error": true },
+
+		{ "name": "delete", "source": { "a": 1, "b": 2 }, "op": { "t": "delete", "p": [], "k": "a" }, "result": { "b": 2 } },
+		{ "name": "delete a missing key", "source": { "a": 1 }, "op": { "t": "delete", "p": [], "k": "b" }, "error": true },
+
+		{ "name": "insert", "source": { "l": [1, 3] }, "op": { "t": "insert", "p": ["l"], "i": 1, "n": [2, null, 2] }, "result": { "l": [1, 2, 3] } },
+		{ "name": "insert at the end", "source": { "l": [1] }, "op": { "t": "insert", "p": ["l"], "i": 1, "n": [2, null, 2] }, "result": { "l": [1, 2] } },
+		{ "name": "insert past the end", "source": { "l": [1] }, "op": { "t": "insert", "p": ["l"], "i": 2, "n": [2, null, 2] }, "error": true },
+		{ "name": "insert at a negative index", "source": { "l": [1] }, "op": { "t": "insert", "p": ["l"], "i": -1, "n": [2, null, 2] }, "error": true },
+		{ "name": "insert into a map", "source": { "m": {} }, "op": { "t": "insert", "p": ["m"], "i": 0, "n": [2, null, 2] }, "error": true },
+
+		{ "name": "replace", "source": { "l": [1, 2] }, "op": { "t": "replace", "p": ["l"], "i": 0, "n": [0, null, []] }, "result": { "l": [{}, 2] } },
+		{ "name": "replace past the end", "source": { "l": [1] }, "op": { "t": "replace", "p": ["l"], "i": 1, "n": [2, null, 2] }, "error": true },
+
+		{ "name": "remove", "source": { "l": [1, 2, 3] }, "op": { "t": "remove", "p": ["l"], "i": 1 }, "result": { "l": [1, 3] } },
+		{ "name": "remove past the end", "source": { "l": [1] }, "op": { "t": "remove", "p": ["l"], "i": 1 }, "error": true },
+
+		{ "name": "move between maps", "source": { "a": { "x": 1 }, "b": {} }, "op": { "t": "move", "from": { "p": ["a"], "k": "x" }, "to": { "p": ["b"], "k": "y" }, "mode": "set" }, "result": { "a": {}, "b": { "y": 1 } } },
+		{ "name": "move within a list, with the destination taken after the removal", "source": { "l": [1, 2, 3] }, "op": { "t": "move", "from": { "p": ["l"], "k": 0 }, "to": { "p": ["l"], "k": 2 }, "mode": "insert" }, "result": { "l": [2, 3, 1] } },
+		{ "name": "move from a list into a map", "source": { "l": [{ "n": 1 }], "m": {} }, "op": { "t": "move", "from": { "p": ["l"], "k": 0 }, "to": { "p": ["m"], "k": "first" }, "mode": "set" }, "result": { "l": [], "m": { "first": { "n": 1 } } } },
+		{ "name": "move into itself", "source": { "a": { "b": {} } }, "op": { "t": "move", "from": { "p": [], "k": "a" }, "to": { "p": ["a", "b"], "k": "c" }, "mode": "set" }, "error": true },
+		{ "name": "move to a bad destination keeps the node in place", "source": { "a": 1, "b": 2 }, "op": { "t": "move", "from": { "p": [], "k": "a" }, "to": { "p": ["b"], "k": "c" }, "mode": "set" }, "error": true },
+
+		{ "name": "a list index as a string", "source": { "l": [1] }, "op": { "t": "value", "p": ["l", "0"], "v": 2 }, "error": true },
+		{ "name": "a map key as a number", "source": { "0": 1 }, "op": { "t": "value", "p": [0], "v": 2 }, "error": true },
+		{ "name": "a path that isn't an array", "source": { "a": 1 }, "op": { "t": "value", "p": "a", "v": 2 }, "error": true },
+		{ "name": "a path to nothing", "source": { "a": 1 }, "op": { "t": "value", "p": ["b"], "v": 2 }, "error": true },
+		{ "name": "an unknown operation", "source": { "a": 1 }, "op": { "t": "nope", "p": ["a"] }, "error": true },
+		{ "name": "an operation that isn't an object", "source": { "a": 1 }, "op": null, "error": true },
+
+		{ "name": "a node of unknown kind", "source": {}, "op": { "t": "set", "p": [], "k": "a", "n": [3, null, 1] }, "error": true },
+		{ "name": "a node with # as a key", "source": {}, "op": { "t": "set", "p": [], "k": "a", "n": [0, null, [["#", [2, null, 1]]]] }, "error": true },
+		{ "name": "a node with a duplicate key", "source": {}, "op": { "t": "set", "p": [], "k": "a", "n": [0, null, [["x", [2, null, 1]], ["x", [2, null, 2]]]] }, "error": true },
+		{ "name": "a value node holding an object", "source": {}, "op": { "t": "set", "p": [], "k": "a", "n": [2, null, { "x": 1 }] }, "error": true },
+		{ "name": "a node with attributes that aren't an object", "source": {}, "op": { "t": "set", "p": [], "k": "a", "n": [0, [], []] }, "error": true },
+		{ "name": "a node of the wrong length", "source": {}, "op": { "t": "set", "p": [], "k": "a", "n": [2, null] }, "error": true }
+	]
+}

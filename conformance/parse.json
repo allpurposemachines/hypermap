@@ -1,0 +1,73 @@
+{
+	"description": "Parsing a resource's text: its source (lossless, toSource()), its view (toJSON()), its node encoding (the realm protocol's snapshot), and the capabilities the user agent takes, by path. Key order is significant.",
+	"cases": [
+		{
+			"name": "plain JSON",
+			"url": "https://a.example/r/",
+			"text": "{\"a\":1,\"b\":[true,null],\"c\":{\"d\":\"x\"}}",
+			"source": { "a": 1, "b": [true, null], "c": { "d": "x" } },
+			"view": { "a": 1, "b": [true, null], "c": { "d": "x" } },
+			"encoding": [0, null, [["a", [2, null, 1]], ["b", [1, null, [[2, null, true], [2, null, null]]]], ["c", [0, null, [["d", [2, null, "x"]]]]]]],
+			"capabilities": {}
+		},
+		{
+			"name": "numbers are read as JSON numbers",
+			"url": "https://a.example/r/",
+			"text": "{\"n\":1e2,\"f\":-0.5}",
+			"source": { "n": 100, "f": -0.5 },
+			"view": { "n": 100, "f": -0.5 },
+			"encoding": [0, null, [["n", [2, null, 100]], ["f", [2, null, -0.5]]]],
+			"capabilities": {}
+		},
+		{
+			"name": "a control, marked in the view",
+			"url": "https://a.example/r/",
+			"text": "{\"go\":{\"#\":{\"href\":\"next/\",\"method\":\"POST\"},\"q\":\"\"},\"local\":{\"#\":{\"control\":true}}}",
+			"source": { "go": { "#": { "href": "next/", "method": "POST" }, "q": "" }, "local": { "#": { "control": true } } },
+			"view": { "go": { "#": { "type": "control" }, "q": "" }, "local": { "#": { "type": "control" } } },
+			"encoding": [0, null, [["go", [0, { "href": "next/", "method": "POST" }, [["q", [2, null, ""]]]]], ["local", [0, { "control": true }, []]]]],
+			"capabilities": {}
+		},
+		{
+			"name": "invalid defined members are dropped, unknown ones kept",
+			"url": "https://a.example/r/",
+			"text": "{\"x\":{\"#\":{\"href\":1,\"method\":\"NOT A TOKEN\",\"rels\":[\"next\"],\"scripts\":\"/s.js\",\"control\":false,\"other\":{\"k\":[1]}}}}",
+			"source": { "x": { "#": { "rels": ["next"], "other": { "k": [1] } } } },
+			"view": { "x": {} },
+			"encoding": [0, null, [["x", [0, { "rels": ["next"], "other": { "k": [1] } }, []]]]],
+			"capabilities": {}
+		},
+		{
+			"name": "children gives lists and values attributes, but not maps",
+			"url": "https://a.example/r/",
+			"text": "{\"#\":{\"children\":{\"l\":{\"scripts\":[\"/s.js\"]},\"v\":{\"rels\":[\"item\"]},\"m\":{\"href\":\"/ignored\"},\"missing\":{\"rels\":[]}}},\"l\":[1],\"v\":\"x\",\"m\":{}}",
+			"source": { "#": { "children": { "l": { "scripts": ["/s.js"] }, "v": { "rels": ["item"] } } }, "l": [1], "v": "x", "m": {} },
+			"view": { "l": [1], "v": "x", "m": {} },
+			"encoding": [0, null, [["l", [1, { "scripts": ["/s.js"] }, [[2, null, 1]]]], ["v", [2, { "rels": ["item"] }, "x"]], ["m", [0, null, []]]]],
+			"capabilities": {}
+		},
+		{
+			"name": "capabilities are taken out of the tree",
+			"url": "https://a.example/r/",
+			"text": "{\"c\":{\"#\":{\"href\":\"x\",\"capability\":\"token\"}},\"o\":{\"#\":{\"href\":\"y\",\"capability\":{\"profile\":\"p\",\"token\":\"t\"}}},\"bad\":{\"#\":{\"href\":\"z\",\"capability\":1}},\"#\":{\"children\":{\"l\":{\"capability\":\"t\"}}},\"l\":[]}",
+			"source": { "c": { "#": { "href": "x" } }, "o": { "#": { "href": "y" } }, "bad": { "#": { "href": "z" } }, "l": [] },
+			"view": { "c": { "#": { "type": "control" } }, "o": { "#": { "type": "control" } }, "bad": { "#": { "type": "control" } }, "l": [] },
+			"encoding": [0, null, [["c", [0, { "href": "x" }, []]], ["o", [0, { "href": "y" }, []]], ["bad", [0, { "href": "z" }, []]], ["l", [1, null, []]]]],
+			"capabilities": { "/c": "token", "/o": { "profile": "p", "token": "t" } }
+		},
+		{
+			"name": "__proto__ is an ordinary key",
+			"url": "https://a.example/r/",
+			"text": "{\"__proto__\":{\"a\":1}}",
+			"source": { "__proto__": { "a": 1 } },
+			"view": { "__proto__": { "a": 1 } },
+			"encoding": [0, null, [["__proto__", [0, null, [["a", [2, null, 1]]]]]]],
+			"capabilities": {}
+		},
+		{ "name": "a top-level array", "url": "https://a.example/r/", "text": "[1]", "error": "TypeError" },
+		{ "name": "a top-level string", "url": "https://a.example/r/", "text": "\"x\"", "error": "TypeError" },
+		{ "name": "a top-level null", "url": "https://a.example/r/", "text": "null", "error": "TypeError" },
+		{ "name": "# that isn't an object", "url": "https://a.example/r/", "text": "{\"a\":{\"#\":1}}", "error": "TypeError" },
+		{ "name": "invalid JSON", "url": "https://a.example/r/", "text": "{", "error": "SyntaxError" }
+	]
+}

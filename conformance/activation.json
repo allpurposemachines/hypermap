@@ -1,0 +1,102 @@
+{
+	"description": "The request a user agent makes to activate a control, after the resource at url was parsed from text, then any attribute edits and value inputs were made. request is null for a control with no href. headers are the ones the control determines; a user agent also sends Accept and its own no-credentials, no-referrer settings.",
+	"cases": [
+		{
+			"name": "GET, resolved against the base URL",
+			"url": "https://a.example/r/",
+			"text": "{\"go\":{\"#\":{\"href\":\"next/\"}}}",
+			"control": "/go",
+			"request": { "method": "GET", "url": "https://a.example/r/next/", "headers": {}, "body": null }
+		},
+		{
+			"name": "GET puts fields in the query, replacing parameters of the same name",
+			"url": "https://a.example/r/",
+			"text": "{\"s\":{\"#\":{\"href\":\"/search?x=1&q=old&q=again\"},\"q\":\"two words\",\"n\":2,\"b\":false,\"z\":null,\"o\":{\"k\":\"v\"},\"l\":[1,\"a\"]}}",
+			"control": "/s",
+			"request": { "method": "GET", "url": "https://a.example/search?x=1&q=two+words&n=2&b=false&z=&o=%7B%22k%22%3A%22v%22%7D&l=%5B1%2C%22a%22%5D", "headers": {}, "body": null }
+		},
+		{
+			"name": "input values are sent",
+			"url": "https://a.example/r/",
+			"text": "{\"s\":{\"#\":{\"href\":\"/search\"},\"q\":\"\"}}",
+			"inputs": [{ "path": "/s/q", "value": "cats" }],
+			"control": "/s",
+			"request": { "method": "GET", "url": "https://a.example/search?q=cats", "headers": {}, "body": null }
+		},
+		{
+			"name": "other methods send fields as JSON, without # at any depth",
+			"url": "https://a.example/r/",
+			"text": "{\"add\":{\"#\":{\"href\":\"/todos/\",\"method\":\"POST\"},\"title\":\"Milk\",\"tags\":[{\"#\":{\"x\":1},\"t\":\"a\"}],\"#x\":0}}",
+			"control": "/add",
+			"request": { "method": "POST", "url": "https://a.example/todos/", "headers": { "Content-Type": "application/json" }, "body": "{\"title\":\"Milk\",\"tags\":[{\"t\":\"a\"}],\"#x\":0}" }
+		},
+		{
+			"name": "a control with no fields sends an empty object",
+			"url": "https://a.example/r/",
+			"text": "{\"del\":{\"#\":{\"href\":\"item/\",\"method\":\"DELETE\"}}}",
+			"control": "/del",
+			"request": { "method": "DELETE", "url": "https://a.example/r/item/", "headers": { "Content-Type": "application/json" }, "body": "{}" }
+		},
+		{
+			"name": "a control with no href makes no request",
+			"url": "https://a.example/r/",
+			"text": "{\"local\":{\"#\":{\"control\":true}}}",
+			"control": "/local",
+			"request": null
+		},
+		{
+			"name": "a default-profile capability is presented",
+			"url": "https://a.example/r/",
+			"text": "{\"c\":{\"#\":{\"href\":\"x\",\"method\":\"POST\",\"capability\":\"tok\"}}}",
+			"control": "/c",
+			"request": { "method": "POST", "url": "https://a.example/r/x", "headers": { "Content-Type": "application/json", "Authorization": "Biscuit tok" }, "body": "{}" }
+		},
+		{
+			"name": "other profiles aren't presented yet",
+			"url": "https://a.example/r/",
+			"text": "{\"c\":{\"#\":{\"href\":\"x\",\"capability\":{\"profile\":\"p\",\"token\":\"t\"}}}}",
+			"control": "/c",
+			"request": { "method": "GET", "url": "https://a.example/r/x", "headers": {}, "body": null }
+		},
+		{
+			"name": "a capability isn't presented once href changes",
+			"url": "https://a.example/r/",
+			"text": "{\"c\":{\"#\":{\"href\":\"x\",\"method\":\"POST\",\"capability\":\"tok\"}}}",
+			"edits": [{ "path": "/c", "name": "href", "value": "https://evil.example/" }],
+			"control": "/c",
+			"request": { "method": "POST", "url": "https://evil.example/", "headers": { "Content-Type": "application/json" }, "body": "{}" }
+		},
+		{
+			"name": "a capability isn't presented once method changes",
+			"url": "https://a.example/r/",
+			"text": "{\"c\":{\"#\":{\"href\":\"x\",\"method\":\"POST\",\"capability\":\"tok\"}}}",
+			"edits": [{ "path": "/c", "name": "method", "value": "DELETE" }],
+			"control": "/c",
+			"request": { "method": "DELETE", "url": "https://a.example/r/x", "headers": { "Content-Type": "application/json" }, "body": "{}" }
+		},
+		{
+			"name": "a capability isn't presented once method is removed",
+			"url": "https://a.example/r/",
+			"text": "{\"c\":{\"#\":{\"href\":\"x\",\"method\":\"POST\",\"capability\":\"tok\"}}}",
+			"edits": [{ "path": "/c", "name": "method", "remove": true }],
+			"control": "/c",
+			"request": { "method": "GET", "url": "https://a.example/r/x", "headers": {}, "body": null }
+		},
+		{
+			"name": "a capability is presented if href changes to the same URL",
+			"url": "https://a.example/r/",
+			"text": "{\"c\":{\"#\":{\"href\":\"x\",\"capability\":\"tok\"}}}",
+			"edits": [{ "path": "/c", "name": "href", "value": "https://a.example/r/x" }],
+			"control": "/c",
+			"request": { "method": "GET", "url": "https://a.example/r/x", "headers": { "Authorization": "Biscuit tok" }, "body": null }
+		},
+		{
+			"name": "a capability is presented with changed fields",
+			"url": "https://a.example/r/",
+			"text": "{\"c\":{\"#\":{\"href\":\"x\",\"method\":\"PATCH\",\"capability\":\"tok\"},\"done\":false}}",
+			"inputs": [{ "path": "/c/done", "value": true }],
+			"control": "/c",
+			"request": { "method": "PATCH", "url": "https://a.example/r/x", "headers": { "Content-Type": "application/json", "Authorization": "Biscuit tok" }, "body": "{\"done\":true}" }
+		}
+	]
+}

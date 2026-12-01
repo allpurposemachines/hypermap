@@ -1,0 +1,19 @@
+{
+	"description": "JSON Pointer paths (RFC 6901), as Hypermap.node() and actions parse them.",
+	"cases": [
+		{ "pointer": "", "tokens": [] },
+		{ "pointer": "/", "tokens": [""] },
+		{ "pointer": "//", "tokens": ["", ""] },
+		{ "pointer": "/a/b", "tokens": ["a", "b"] },
+		{ "pointer": "/0", "tokens": ["0"] },
+		{ "pointer": "/a~1b", "tokens": ["a/b"] },
+		{ "pointer": "/m~0n", "tokens": ["m~n"] },
+		{ "pointer": "/~01", "tokens": ["~1"] },
+		{ "pointer": "/~10", "tokens": ["/0"] },
+		{ "pointer": "/ü/ /%20", "tokens": ["ü", " ", "%20"] },
+		{ "pointer": "a", "error": "SyntaxError" },
+		{ "pointer": "#/a", "error": "SyntaxError" },
+		{ "pointer": "/a~2", "error": "SyntaxError" },
+		{ "pointer": "/a~", "error": "SyntaxError" }
+	]
+}

@@ -1,9 +1,9 @@
 // The user agent interface: what embedding pages use to open resources,
 // navigate and hold authority. Scripts never see any of it.
 
-import { isPlainObject } from './attributes.js';
 import { discard, Hypermap, setActivation, setUrl } from './hypermap.js';
-import { build, HypermapList, HypermapMap, isControl } from './nodes.js';
+import { HypermapList, HypermapMap, isControl } from './nodes.js';
+import { activationRequest, capabilityFor, parseResource } from './resource.js';
 import { createIframeRealm } from './sandbox/frame.js';
 import { ScriptHost } from './scripts.js';
 
@@ -22,50 +22,6 @@ const requestOptions = {
 	referrerPolicy: 'no-referrer',
 	mode: 'cors',
 	redirect: 'follow',
-};
-
-// A capability is a string (the default profile) or { profile, token }.
-const readCapability = (value) => {
-	if (typeof value === 'string') {
-		return value;
-	}
-	if (isPlainObject(value) && typeof value.profile === 'string' && typeof value.token === 'string') {
-		return Object.freeze({ ...value });
-	}
-	return null;
-};
-
-// A control's form data: its contents, without # at any depth.
-const formData = (control) => {
-	const data = control.toSource();
-	const stack = [data];
-	while (stack.length > 0) {
-		const value = stack.pop();
-		if (Array.isArray(value)) {
-			stack.push(...value.filter((item) => item !== null && typeof item === 'object'));
-		} else if (value !== null && typeof value === 'object') {
-			delete value['#'];
-			stack.push(...Object.values(value).filter((item) => item !== null && typeof item === 'object'));
-		}
-	}
-	return data;
-};
-
-const methodOf = (control) => control.getAttribute('method') ?? 'GET';
-
-const requestTarget = (control, base) => {
-	try {
-		return new URL(control.getAttribute('href'), base).href;
-	} catch {
-		return null;
-	}
-};
-
-const queryValue = (value) => {
-	if (value === null) {
-		return '';
-	}
-	return typeof value === 'object' ? JSON.stringify(value) : String(value);
 };
 
 export class HypermapUserAgent {
@@ -137,18 +93,7 @@ export class HypermapFrame extends EventTarget {
 
 	capabilityFor(target) {
 		const node = this.#hypermap?.node(target);
-		return node ? this.#capabilityOf(this.#hypermap, node) : null;
-	}
-
-	// A capability applies only to the request it was issued for: the URL and
-	// method its control had when the resource was parsed. Once either
-	// changes, whether by the client or a script, it isn't presented.
-	#capabilityOf(hypermap, control) {
-		const held = this.#capabilities.get(control);
-		if (!held || held.url !== requestTarget(control, hypermap.url) || held.method !== methodOf(control)) {
-			return null;
-		}
-		return held.capability;
+		return node ? capabilityFor(this.#capabilities, node, this.#hypermap.url) : null;
 	}
 
 	async navigate(url) {
@@ -226,21 +171,8 @@ export class HypermapFrame extends EventTarget {
 		if (!isHypermapResponse(response)) {
 			throw new TypeError(`${response.url} responded with ${response.status} and isn't a HyperMap resource`);
 		}
-		const json = JSON.parse(await response.text());
+		const { root, capabilities } = parseResource(await response.text(), response.url);
 		signal.throwIfAborted();
-		if (!isPlainObject(json)) {
-			throw new TypeError('The top level of a HyperMap resource must be an object');
-		}
-		const capabilities = new WeakMap();
-		const root = build(json, (node, raw) => {
-			const capability = node instanceof HypermapMap && Object.hasOwn(raw, 'capability')
-				? readCapability(raw.capability)
-				: null;
-			if (capability) {
-				capabilities.set(node, { capability, url: requestTarget(node, response.url), method: methodOf(node) });
-			}
-		});
-
 		const hypermap = new Hypermap(root);
 		setUrl(hypermap, response.url);
 		setActivation(hypermap, (control) => this.#activate(hypermap, control));
@@ -333,23 +265,7 @@ export class HypermapFrame extends EventTarget {
 		if (hypermap !== this.#hypermap) {
 			throw invalidState('This Hypermap has been replaced by navigation');
 		}
-		const url = new URL(control.getAttribute('href'), hypermap.url);
-		const method = methodOf(control);
-		const data = formData(control);
-		const headers = {};
-		let body;
-		if (method === 'GET') {
-			for (const key of Object.keys(data)) {
-				url.searchParams.set(key, queryValue(data[key]));
-			}
-		} else {
-			body = JSON.stringify(data);
-			headers['Content-Type'] = 'application/json';
-		}
-		const capability = this.#capabilityOf(hypermap, control);
-		if (typeof capability === 'string') {
-			headers.Authorization = `Biscuit ${capability}`;
-		}
-		await this.#load({ url, method, body, headers }, (final) => this.#push(final));
+		const { method, url, headers, body } = activationRequest(control, hypermap.url, this.#capabilities);
+		await this.#load({ url: new URL(url), method, body: body ?? undefined, headers }, (final) => this.#push(final));
 	}
 }

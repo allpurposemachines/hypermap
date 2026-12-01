@@ -32,6 +32,7 @@
 - **mech_posix/**: Mech, the native client (CLI and daemon)
 - **example_server/**: Example HyperMap services: Hono on Cloudflare Workers, with a Durable Object per todo list
 - **explorer/**: Simple HTML explorer UI
+- **conformance/**: Language-neutral JSON test cases (pointers, parsing, sync operations, activation requests) that the polyfill and Mech both run; change the cases first when changing that behaviour
 
 ## Code Style
 - **JS**: ES modules (`type: module`), no build step (except the generated sandbox bundle), classes extend EventTarget
