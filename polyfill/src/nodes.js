@@ -11,7 +11,7 @@ import {
 	readAttributes,
 } from './attributes.js';
 import { eventParent, HypermapEventTarget } from './events.js';
-import { queueMutationRecord, setNodeCheck } from './observer.js';
+import { hasTaps, queueMutationRecord, setNodeCheck } from './observer.js';
 import { formatPointer } from './pointer.js';
 
 const emptyAttributes = Object.freeze({});
@@ -27,8 +27,9 @@ let mapChildren;
 let listChildren;
 let mapKeyOf;
 let appendBuilt;
+let insertAtPosition;
 
-const queue = (init) => queueMutationRecord(init, parentOf);
+const queue = (init) => queueMutationRecord(init, parentOf, (node) => node.key);
 
 const hierarchyError = (message) => new DOMException(message, 'HierarchyRequestError');
 
@@ -154,11 +155,12 @@ export class HypermapNode extends HypermapEventTarget {
 
 	setAttribute(name, value) {
 		const frozen = checkAttribute(name, value);
+		const hadValue = this.hasAttribute(name);
 		const oldValue = this.getAttribute(name);
 		const attributes = { ...this.#attributes };
 		defineEntry(attributes, name, frozen);
 		this.#attributes = Object.freeze(attributes);
-		queue({ type: 'attributes', target: this, attributeName: name, oldValue });
+		queue({ type: 'attributes', target: this, attributeName: name, oldValue, hadValue, newValue: frozen, removed: false });
 	}
 
 	removeAttribute(name) {
@@ -169,7 +171,7 @@ export class HypermapNode extends HypermapEventTarget {
 		const attributes = { ...this.#attributes };
 		delete attributes[name];
 		this.#attributes = Object.freeze(attributes);
-		queue({ type: 'attributes', target: this, attributeName: name, oldValue });
+		queue({ type: 'attributes', target: this, attributeName: name, oldValue, hadValue: true, newValue: null, removed: true });
 	}
 
 	// The view: data plus a marker on controls. It's what JSON.stringify()
@@ -239,10 +241,11 @@ export class HypermapMap extends HypermapNode {
 	delete(key) {
 		const old = this.#children.get(key);
 		if (old) {
+			const position = hasTaps() ? [...this.#children.keys()].indexOf(key) : -1;
 			this.#children.delete(key);
 			this.#keys.delete(old);
 			setParent(old, null);
-			queue({ type: 'children', target: this, key, removedNodes: [old] });
+			queue({ type: 'children', target: this, key, removedNodes: [old], position });
 		}
 		return this;
 	}
@@ -275,6 +278,15 @@ export class HypermapMap extends HypermapNode {
 			map.#children.set(key, child);
 			map.#keys.set(child, key);
 			setParent(child, map);
+		};
+		// Puts a detached node back at a given position, for undoing a delete.
+		insertAtPosition = (map, key, child, position) => {
+			const entries = [...map.#children];
+			entries.splice(position, 0, [key, child]);
+			map.#children = new Map(entries);
+			map.#keys.set(child, key);
+			setParent(child, map);
+			queue({ type: 'children', target: map, key, addedNodes: [child], removedNodes: [] });
 		};
 	}
 }
@@ -383,7 +395,7 @@ export class HypermapValue extends HypermapNode {
 		checkValue(value);
 		const oldValue = this.#value;
 		this.#value = value;
-		queue({ type: 'value', target: this, oldValue });
+		queue({ type: 'value', target: this, oldValue, newValue: value });
 	}
 }
 
@@ -536,4 +548,103 @@ const serialise = (root, source) => {
 		}
 	}
 	return result;
+};
+
+// Internal to the polyfill: undoes a map delete in place.
+export const mapInsertAt = (map, key, child, position) => {
+	if (position < 0 || position > map.size || map.has(key) || parentOf(child)) {
+		throw new RangeError('Can\'t restore the key at that position');
+	}
+	insertAtPosition(map, key, child, position);
+};
+
+// An exact, compact encoding of a subtree, including the attributes of
+// lists and values that JSON can't hold: [kind, attributes, contents], with
+// kind 0 for maps, 1 for lists and 2 for values. Used to sync replicas.
+const encodeOne = (node) => {
+	const attributes = attributesOf(node);
+	const encodedAttributes = isEmpty(attributes) ? null : thaw(attributes);
+	if (node instanceof HypermapMap) {
+		return [0, encodedAttributes, []];
+	}
+	if (node instanceof HypermapList) {
+		return [1, encodedAttributes, []];
+	}
+	return [2, encodedAttributes, node.value];
+};
+
+export const encode = (root) => {
+	const result = encodeOne(root);
+	const stack = [[root, result]];
+	while (stack.length > 0) {
+		const [node, encoded] = stack.pop();
+		if (node instanceof HypermapMap) {
+			for (const [key, child] of mapChildren(node)) {
+				const item = encodeOne(child);
+				encoded[2].push([key, item]);
+				stack.push([child, item]);
+			}
+		} else if (node instanceof HypermapList) {
+			for (const child of listChildren(node)) {
+				const item = encodeOne(child);
+				encoded[2].push(item);
+				stack.push([child, item]);
+			}
+		}
+	}
+	return result;
+};
+
+// Decodes an encoding, which may come from an untrusted sandbox, so every
+// part is checked, and attributes are read as from a resource.
+const decodeOne = (encoded) => {
+	if (!Array.isArray(encoded) || encoded.length !== 3) {
+		throw new TypeError('Malformed node encoding');
+	}
+	const [kind, attributes, contents] = encoded;
+	let node;
+	if (kind === 0 || kind === 1) {
+		if (!Array.isArray(contents)) {
+			throw new TypeError('Malformed node encoding');
+		}
+		node = kind === 0 ? new HypermapMap() : new HypermapList();
+	} else if (kind === 2) {
+		node = new HypermapValue(contents);
+	} else {
+		throw new TypeError('Malformed node encoding');
+	}
+	if (attributes !== null) {
+		if (!isPlainObject(attributes)) {
+			throw new TypeError('Malformed node encoding');
+		}
+		setAttributesOf(node, readAttributes(attributes));
+	}
+	return node;
+};
+
+export const decode = (encoded) => {
+	const root = decodeOne(encoded);
+	const stack = [[root, encoded]];
+	while (stack.length > 0) {
+		const [node, source] = stack.pop();
+		if (node instanceof HypermapMap) {
+			for (const entry of source[2]) {
+				if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== 'string' || entry[0] === '#' || node.has(entry[0])) {
+					throw new TypeError('Malformed node encoding');
+				}
+				const child = decodeOne(entry[1]);
+				appendBuilt(node, entry[0], child);
+				stack.push([child, entry[1]]);
+			}
+		} else if (node instanceof HypermapList) {
+			const children = listChildren(node);
+			for (const item of source[2]) {
+				const child = decodeOne(item);
+				children.push(child);
+				setParent(child, node);
+				stack.push([child, item]);
+			}
+		}
+	}
+	return root;
 };

@@ -177,11 +177,65 @@ const notify = () => {
 	}
 };
 
+// Taps: internal, synchronous listeners for every change in a subtree, with
+// the path from the tapped node at the moment of the change. Replicas use
+// them to sync, since records are delivered later, when paths may differ.
+const taps = new WeakMap();
+let tapCount = 0;
+
+export const addTap = (node, tap) => {
+	const list = taps.get(node) ?? [];
+	list.push(tap);
+	taps.set(node, list);
+	tapCount++;
+	return () => {
+		const index = list.indexOf(tap);
+		if (index !== -1) {
+			list.splice(index, 1);
+			tapCount--;
+		}
+	};
+};
+
+const runTaps = (init, parentOf, keyOf) => {
+	const tokens = [];
+	for (let node = init.target; node; node = parentOf(node)) {
+		const list = taps.get(node);
+		if (list && list.length > 0) {
+			const path = tokens.toReversed();
+			for (const tap of [...list]) {
+				tap(init, path);
+			}
+		}
+		if (parentOf(node)) {
+			tokens.push(keyOf(node));
+		}
+	}
+};
+
+// While positive, changes produce no records (taps still run). Replicas use
+// it to undo and redo local changes without showing them to observers.
+let recordsSuppressed = 0;
+
+export const withoutRecords = (fn) => {
+	recordsSuppressed++;
+	try {
+		return fn();
+	} finally {
+		recordsSuppressed--;
+	}
+};
+
+export const hasTaps = () => tapCount > 0;
+
 // Queues a record for every observer interested in a change to target.
-// parentOf walks up the tree; it's passed in to keep this module free of
-// the node classes.
-export const queueMutationRecord = (init, parentOf) => {
-	if (registrationCount === 0) {
+// parentOf and keyOf walk the tree; they're passed in to keep this module
+// free of the node classes.
+export const queueMutationRecord = (init, parentOf, keyOf) => {
+	if (tapCount > 0) {
+		runTaps(init, parentOf, keyOf);
+	}
+	if (registrationCount === 0 || recordsSuppressed > 0) {
 		return;
 	}
 	const { type, target, attributeName } = init;
