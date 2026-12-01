@@ -38,5 +38,8 @@
 		"fast-check": "4.11.0",
 		"playwright": "1.65.1",
 		"vitest": "5.1.2"
+	},
+	"publishConfig": {
+		"access": "public"
 	}
 }

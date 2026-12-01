@@ -50,6 +50,50 @@ In short:
 
 It has no runtime dependencies.
 
+## Browser support
+
+It needs **Chrome or Edge 110, Firefox 115, or Safari 16.4** or later (for
+ES2022 class static blocks and ES2023 array methods). The tests run on every
+change in Chromium, Firefox and WebKit (currently Chromium 159, Firefox 159
+and WebKit 27.2, through Playwright), and the data model, without scripts,
+also runs in Node.
+
+The polyfill behaves the same in every engine, except where the browsers
+themselves differ:
+
+| | Chrome / Edge (desktop) | Firefox | Safari |
+|---|---|---|---|
+| **Script sandboxes in their own process** | Yes | No: `srcdoc` sandboxes share the page's process | No: no site isolation yet |
+| **`document.cookie` in a sandbox** | Throws `SecurityError` | Throws `SecurityError` | Returns `""` |
+| **Prompt before a public page reaches local or private addresses** | Yes (142+) | Yes (153+) | No |
+
+What the differences mean:
+
+- **Process isolation.** In every engine, scripts are isolated from the page
+  and from each other by opaque-origin sandboxes: they can't reach the page,
+  its storage, or the keys and capabilities it holds. Only Chrome on desktop
+  also puts sandboxes in a separate process, which protects the page's memory
+  from side-channel attacks such as Spectre. In Chrome on Android, that
+  depends on the device. Loading sandboxes from a separate site would extend
+  this to Firefox, and is planned (see [#36](https://github.com/allpurposemachines/hypermap/issues/36)).
+- **Cookies.** Sandboxes have none in any engine. WebKit just reports an empty
+  string rather than throwing.
+- **Local networks.** Where browsers ask before a public page talks to local
+  or private addresses, a page using the polyfill to reach an intranet service
+  triggers that prompt once. Scripts in sandboxes can't reach the local network
+  in those browsers at all. Safari has no such protection, so private services
+  shouldn't rely on network location for security. HyperMap services never do:
+  see the spec's Security Considerations.
+
+## Beyond the spec
+
+A few things here are specific to the polyfill and not part of the platform
+interface the [spec](https://www.hypermap.dev/spec/) defines:
+
+- the named exports, and the `/global` entry point that installs them;
+- `new HypermapUserAgent()`, for a user agent other than `navigator.hypermap`;
+- the generated sandbox runtime (`src/sandbox/bundle.js`).
+
 ## Development
 
 ```sh

@@ -5,18 +5,28 @@ Level: 1
 Status: DREAM
 Status Text: Draft Specification
 URL: https://hypermap.dev/spec
-Repository: ???/hypermap
+Repository: allpurposemachines/hypermap
 Editor: Daniel Feichtinger, daniel@auxilit.com
-Abstract: This specification defines HyperMap, a JSON-based hypermedia format for REST APIs. It defines the <code>application/vnd.hypermap+json</code> media type, the HyperMap data model, and the programmatic interfaces for interacting with HyperMap resources.
+Abstract: This specification defines HyperMap, a JSON-based hypermedia format for REST APIs. It defines the <code>application/vnd.hypermap+json</code> media type, the HyperMap data model, the interfaces that clients and scripts use to work with HyperMap resources, and how user agents fetch resources, run their scripts in isolation, and navigate.
 Markup Shorthands: markdown yes, dfn yes
 </pre>
 
 <pre class='link-defaults'>
 spec:dom; type:interface; text:EventTarget
-spec:html; type:interface; text:EventSource
-spec:html; type:interface; text:WebSocket
-spec:html; type:interface; text:Document
+spec:dom; type:interface; text:Event
+spec:dom; type:interface; text:AbortSignal
 spec:dom; type:interface; text:MutationObserver
+spec:html; type:interface; text:Navigator
+</pre>
+
+<pre class='biblio'>
+{
+  "RFC6901": {
+    "title": "JavaScript Object Notation (JSON) Pointer",
+    "href": "https://www.rfc-editor.org/rfc/rfc6901",
+    "publisher": "IETF"
+  }
+}
 </pre>
 
 <h2 id="intro">Introduction</h2>
@@ -41,7 +51,18 @@ and script references.
 
 When parsed, a HyperMap resource becomes a tree of <a>nodes</a> — maps, lists,
 and values — that form a DOM-like data model. This tree supports mutation,
-event dispatch with bubbling, and script execution.
+event dispatch with bubbling, observation, and script execution.
+
+This specification defines two sets of interfaces, kept apart the way a web
+browser keeps the DOM apart from what drives the browser:
+
+* The <dfn export id="the-hypermap-interface">Hypermap interface</dfn> — {{Hypermap}}, the equivalent of a
+    document, and its nodes, events and observers — which both clients and
+    the resource's own scripts use. See [[#model]], [[#events]] and
+    [[#observation]].
+* The <dfn export id="the-user-agent-interface">user agent interface</dfn> — {{HypermapUserAgent}} and
+    {{HypermapFrame}} — through which a client opens resources, navigates
+    and holds authority. Scripts never see it. See [[#user-agent-interface]].
 
 <div class="example" id="example-stock-resource">
 A simple HyperMap resource representing a stock price:
@@ -77,17 +98,20 @@ This specification depends on the following:
 
 : [[!JSON]]
 :: The JSON data interchange format.
+: [[!RFC6901]]
+:: JSON Pointer, the syntax of paths to nodes.
 : [[!URL]]
 :: URL parsing and resolution.
 : [[!FETCH]]
-:: The Fetch standard for network requests.
+:: The Fetch standard for network requests, including CORS.
 : [[!ECMASCRIPT]]
 :: The ECMAScript language specification.
 : [[!DOM]]
-:: The DOM standard, specifically the {{EventTarget}} interface.
+:: The DOM standard, specifically events, event dispatch and
+    {{MutationObserver}}, which this specification follows closely.
 : [[!HTML]]
-:: The HTML standard, specifically browsing contexts, navigation, and module
-    script loading.
+:: The HTML standard, specifically sandboxed iframes, opaque origins, module
+    script loading, and the microtask queue.
 : [[!WEBIDL]]
 :: Web IDL type definitions and binding semantics.
 
@@ -152,8 +176,8 @@ An <dfn export>attributes object</dfn> MAY contain the following members:
 : `scripts`
 :: An array of strings, each a URL pointing to a script to be loaded and
     executed by the <a>HyperMap user agent</a>. Scripts are scoped to the
-    {{MapNode}} that declares them. See [[#scripts]]. Any other value is
-    invalid.
+    node that declares them, which may be a map, a list or a value. See
+    [[#scripts]]. Any other value is invalid.
 
 : `rels`
 :: An array of strings, each a <a>relation type</a> that tells the
@@ -164,6 +188,14 @@ An <dfn export>attributes object</dfn> MAY contain the following members:
 :: The boolean `true`, which makes the containing object a <a>control</a>
     even if it has no `href`. See [[#event-only-controls]]. Any other value
     is invalid.
+
+: `capability`
+:: A capability: the authority to activate the containing <a>control</a>.
+    A string is a capability in the default profile; an object with string
+    `profile` and `token` members is one in another profile. User agents
+    take it out of the tree when parsing and hold it themselves; it is never
+    part of a node's <a for="HypermapNode">attributes</a>. See
+    [[#capabilities]]. Any other value is invalid.
 
 : `children`
 :: A JSON object mapping keys of the containing object to
@@ -209,7 +241,7 @@ causes.
 </div>
 
 User agents MUST ignore members of an <a>attributes object</a> that they do not
-understand, and MUST preserve them so that {{CollectionNode/toJSON()}}
+understand, and MUST preserve them so that {{HypermapNode/toSource()}}
 reproduces them.
 
 This specification only changes in ways that are compatible with existing
@@ -294,9 +326,8 @@ still make the request.
 
 A <dfn export>relation type</dfn> tells the <a>HyperMap user agent</a> how to
 treat a <a>control</a>. Relation types are for user agents only: they are not
-part of {{CollectionNode/toView()}}, and user agents MUST NOT expose them to
-the clients or interfaces that use a resource, except through behavior this
-specification defines.
+part of the <a>view</a>, and user agents MUST NOT give them meaning for
+clients beyond the behavior this specification defines.
 
 <div class="note">
 Most hypermedia formats treat link relations as a vocabulary for clients to
@@ -364,9 +395,14 @@ hint.
 
 The `children` member of a JSON object's <a>attributes object</a> holds the
 attributes of the object's array and primitive children, which cannot carry a
-`#` key themselves. This specification does not yet define any members that
-apply to lists or values; the mechanism exists so that future members, such as
-documentation or form field constraints, have somewhere to go.
+`#` key themselves. Of the members this specification defines, only
+`scripts` applies to lists and values; the mechanism also gives future
+members, such as documentation or form field constraints, somewhere to go.
+
+<div class="note">
+A list or value inside a list has no parent object to hold its attributes, so
+such attributes cannot be serialized.
+</div>
 
 <div class="example" id="example-children">
 <pre highlight="json">
@@ -398,14 +434,14 @@ The `todos` list and the `title` value have attributes, held by their parents.
 Within a <a>HyperMap resource</a>, values can be:
 
 : JSON objects
-:: Parsed into {{MapNode}} instances. If the object contains a `#` key,
+:: Parsed into {{HypermapMap}} instances. If the object contains a `#` key,
     its contents become the node's <a for="HypermapNode">attributes</a>.
 
 : JSON arrays
-:: Parsed into {{ListNode}} instances.
+:: Parsed into {{HypermapList}} instances.
 
 : JSON primitives
-:: `null`, booleans, numbers, and strings are parsed into {{ValueNode}}
+:: `null`, booleans, numbers, and strings are parsed into {{HypermapValue}}
     instances.
 
 
@@ -413,430 +449,562 @@ Within a <a>HyperMap resource</a>, values can be:
 
 When a <a>HyperMap resource</a> is parsed, it produces a tree of
 <dfn export>nodes</dfn>. This tree is the HyperMap data model — the equivalent
-of the DOM in HTML.
-
-The class hierarchy is:
+of the DOM in HTML. A {{Hypermap}} holds a tree's root, as a {{Document}}
+holds its document element.
 
 <pre>
   EventTarget
+    ├── Hypermap
     └── HypermapNode
-          ├── ValueNode
-          └── CollectionNode
-                ├── MapNode
-                │     └── Hypermap
-                └── ListNode
+          ├── HypermapMap
+          ├── HypermapList
+          └── HypermapValue
 </pre>
+
+<div class="note">
+The interfaces have a <code>Hypermap</code> prefix so that they can live in
+the same global scope as the DOM's {{Node}}, {{Map}} and the like.
+</div>
 
 <h3 id="node-interface">HypermapNode</h3>
 
-{{HypermapNode}} is the abstract base of all nodes in the
-HyperMap tree. It extends {{EventTarget}}.
+{{HypermapNode}} is the abstract base of all nodes. It cannot be constructed
+directly.
 
 <pre class="idl">
 [Exposed=*]
 interface HypermapNode : EventTarget {
+  static HypermapNode from(any json);
+
   readonly attribute HypermapNode? parentNode;
+  readonly attribute (DOMString or unsigned long)? key;
+  readonly attribute DOMString path;
+
   readonly attribute object attributes;
-};
-</pre>
+  boolean hasAttribute(DOMString name);
+  any getAttribute(DOMString name);
+  undefined setAttribute(DOMString name, any value);
+  undefined removeAttribute(DOMString name);
 
-The <dfn for="HypermapNode" export>attributes</dfn> of a node are an object
-holding the members of its <a>attributes object</a>, including
-<a>extension names</a>, but excluding invalid members and `children`. A
-{{MapNode}}'s attributes come from its own `#` key; a {{ListNode}}'s or
-{{ValueNode}}'s come from the `children` member of its parent's `#` key. If
-there are none, the attributes are an empty object. Scripts may modify the
-attributes, and {{CollectionNode/toJSON()}} serializes them as modified.
-
-Attributes belong to the node, not to the key it is stored under. Replacing a
-node, for example with {{MapNode/set()}}, replaces its attributes too. To
-change a value while keeping its attributes, set the existing
-{{ValueNode}}'s {{ValueNode/value}}, as {{Hypermap/input()}} does, and modify
-lists in place.
-
-<div class="note">
-The interface is named <code>HypermapNode</code> in this specification to avoid
-collision with the DOM's {{Node}} interface. Implementations MAY use the name
-<code>Node</code> internally.
-</div>
-
-Every {{HypermapNode}} has a <dfn for="HypermapNode" export>parent</dfn>,
-which is either another {{HypermapNode}} or null. The root node of a
-<a>HyperMap resource</a> has a null parent.
-
-A node's parent is set when it is attached to a tree and MUST NOT be changed
-after attachment, except by internal tree operations (reparenting).
-
-<h4 id="node-event-dispatch">Event Dispatch</h4>
-
-When {{EventTarget/dispatchEvent()}} is called on a {{HypermapNode}}, the
-event propagates through the tree following the
-<a href="https://dom.spec.whatwg.org/#concept-event-dispatch">event dispatch</a>
-algorithm defined in [[!DOM]]:
-
-1. <strong>Capture phase</strong>: Starting from the root node, the event is
-    dispatched on each ancestor down to (but not including) the target node.
-    Only listeners registered with `capture: true` are invoked.
-
-2. <strong>Target phase</strong>: The event is dispatched on the target node
-    itself.
-
-3. <strong>Bubble phase</strong>: The event is dispatched on each ancestor
-    from the target's parent up to the root node. This provides event
-    <dfn export>bubbling</dfn> through the HyperMap tree.
-
-Listeners may call `stopPropagation()` to prevent further dispatch in any
-phase.
-
-<h4 id="reparenting">Reparenting</h4>
-
-Before attaching a node as a child, implementations MUST check for cycles. If
-the node to be attached is an ancestor of the target parent, a cycle exists and
-the operation MUST throw an error.
-
-If the node being attached already has a <a for="HypermapNode">parent</a>, it
-MUST first be detached from its current parent.
-
-<h3 id="collection-node-interface">CollectionNode</h3>
-
-<dfn export>CollectionNode</dfn> is the base type for
-nodes that contain other nodes — either as key-value pairs ({{MapNode}}) or
-as an ordered sequence ({{ListNode}}).
-
-<pre class="idl">
-[Exposed=*]
-interface CollectionNode : HypermapNode {
-  readonly attribute unsigned long size;
   any toJSON();
-  any toView();
+  any toSource();
 };
 </pre>
 
 <dl class="domintro">
-  <dt><code><var>collection</var>.size</code></dt>
-  <dd>Returns the number of children in the collection.</dd>
-
-  <dt><code><var>collection</var>.toJSON()</code></dt>
+  <dt><code>HypermapNode.from(<var>json</var>)</code></dt>
   <dd>
-    Returns a lossless JSON-serializable representation of the collection.
-    Child nodes are recursively serialized via their own `toJSON()`.
-    A {{MapNode}}'s <a for="HypermapNode">attributes</a>, including
-    <a>extension names</a>, are serialized as its `#` key, with the non-empty
-    attributes of its list and value children in its `children` member.
-    The output can be passed back to {{Hypermap/fromJSON()}} to
-    reconstruct an equivalent node tree.
+    Builds a node tree from a JSON value, as described in [[#parsing]]:
+    objects become maps, arrays lists, and primitives values. Throws a
+    {{TypeError}} if <var>json</var> is not a JSON value (for example
+    <code>undefined</code>, <code>NaN</code> or a {{Date}}) or if a `#` member
+    is not an object. Called on {{HypermapMap}}, {{HypermapList}} or
+    {{HypermapValue}}, it also throws a {{TypeError}} if the result is not of
+    that type.
   </dd>
 
-  <dt><code><var>collection</var>.toView()</code></dt>
+  <dt><code><var>node</var>.parentNode</code></dt>
+  <dd>The node's parent, or null for the root of a tree.</dd>
+
+  <dt><code><var>node</var>.key</code></dt>
+  <dd>The node's key in its parent map, its index in its parent list, or null
+  if it has no parent.</dd>
+
+  <dt><code><var>node</var>.path</code></dt>
+  <dd>The node's <a>path</a> from the root of its tree.</dd>
+
+  <dt><code><var>node</var>.attributes</code></dt>
+  <dd>A frozen object holding the node's <a for="HypermapNode">attributes</a>.
+  It is a snapshot: changing the attributes produces a new object.</dd>
+
+  <dt><code><var>node</var>.setAttribute(<var>name</var>, <var>value</var>)</code></dt>
   <dd>
-    Returns a lossy JSON-serializable representation suitable for consumers.
-    Child nodes are recursively converted via their own `toView()`.
-    Controls have their `#` key replaced with `{"type": "control"}` —
-    consumers see that the node is a control but do not receive its
-    full attributes. Other nodes' attributes are omitted, along with their
-    `#` key. This is the representation intended for rendering
-    and integration scripts that do not need to know about hypermedia
-    affordances.
+    Sets an attribute to a copy of <var>value</var>, which must be a JSON
+    value. Throws a {{TypeError}} if it is not, if <var>name</var> is
+    `children` or `capability`, or if <var>name</var> is a member this
+    specification defines and <var>value</var> is not valid for it.
   </dd>
+
+  <dt><code><var>node</var>.toJSON()</code></dt>
+  <dd>Returns the node's <a>view</a>. It is what <code>JSON.stringify()</code>
+  produces.</dd>
+
+  <dt><code><var>node</var>.toSource()</code></dt>
+  <dd>Returns the node's <a>source</a>.</dd>
 </dl>
 
-<h3 id="map-node-interface">MapNode</h3>
+The <dfn for="HypermapNode" export>attributes</dfn> of a node are the members
+of its <a>attributes object</a>, including <a>extension names</a>, but
+excluding invalid members, `children` and `capability`. A {{HypermapMap}}'s
+attributes come from its own `#` key; a {{HypermapList}}'s or
+{{HypermapValue}}'s come from the `children` member of its parent's `#` key.
+Attribute values are deeply frozen copies.
 
-A {{MapNode}} represents an ordered map of string keys to node
-values. It corresponds to a JSON object in the wire format.
+Attributes belong to the node, not to the key it is stored under. Replacing a
+node, for example with {{HypermapMap/set()}}, replaces its attributes too.
+
+Every change to a node's attributes goes through
+{{HypermapNode/setAttribute()}} or {{HypermapNode/removeAttribute()}}, so
+every change can be observed (see [[#observation]]).
+
+A node's <dfn>path</dfn> is the [[!RFC6901]] JSON Pointer that leads from the
+root of its tree to it: the empty string for the root, and otherwise each
+ancestor's key or index in turn, escaped and prefixed with `/`. For example,
+`/todos/0/title`.
+
+<h4 id="serialization">Serialization</h4>
+
+A node has two serializations:
+
+* Its <dfn export>source</dfn> is lossless. A map's attributes are written as
+    its `#` key, with the non-empty attributes of its list and value children
+    in that key's `children` member. Parsing a node's source with
+    {{HypermapNode/from()}} gives an equal tree. Capabilities are not part of
+    it, since they are not part of the tree.
+* Its <dfn export>view</dfn> is what clients act on: the data, with the `#`
+    key of every <a>control</a> replaced by `{"type": "control"}`, and every
+    other `#` key left out. Clients can tell that something is a control and
+    use it, but nothing in the view tells them what request it makes, so
+    nothing invites them to depend on it, as with a link on a web page.
+
+<div class="note">
+The view is the default because <code>JSON.stringify()</code> calls
+{{HypermapNode/toJSON()}}. The source is there for tools, persistence and
+user agents. Both are serialized iteratively, so any depth that JSON can
+express can be serialized.
+</div>
+
+<h4 id="tree-mutation">Tree Mutation</h4>
+
+Inserting a node that already has a parent first removes it from that parent,
+as the DOM does. Inserting a node into itself or one of its descendants, or
+inserting a {{Hypermap}}'s root anywhere, MUST throw a
+"{{HierarchyRequestError}}" {{DOMException}} and leave the tree unchanged.
+
+Wherever a node is expected, a JSON value is also accepted, and converted with
+{{HypermapNode/from()}}, as the DOM's {{ParentNode/append()}} accepts strings.
+
+<h3 id="map-interface">HypermapMap</h3>
+
+A {{HypermapMap}} is an ordered map of string keys to nodes. It corresponds to
+a JSON object.
 
 <pre class="idl">
 [Exposed=*]
-interface MapNode : CollectionNode {
+interface HypermapMap : HypermapNode {
+  constructor();
+  readonly attribute unsigned long size;
   boolean has(DOMString key);
   HypermapNode? at(DOMString key);
-  MapNode set(DOMString key, HypermapNode value);
-  MapNode delete(DOMString key);
+  HypermapMap set(DOMString key, any value);
+  HypermapMap delete(DOMString key);
+  iterable&lt;DOMString, HypermapNode>;
 };
 </pre>
 
 <dl class="domintro">
-  <dt><code><var>map</var>.has(<var>key</var>)</code></dt>
-  <dd>Returns true if <var>map</var> contains an entry for <var>key</var>.</dd>
-
   <dt><code><var>map</var>.at(<var>key</var>)</code></dt>
-  <dd>Returns the node associated with <var>key</var>, or null if no such entry exists.</dd>
+  <dd>Returns the node at <var>key</var>, or null.</dd>
 
   <dt><code><var>map</var>.set(<var>key</var>, <var>value</var>)</code></dt>
   <dd>
-    Sets the entry for <var>key</var> to <var>value</var>.
-    The <var>value</var> MUST be a {{HypermapNode}} instance.
-    If <var>value</var> has an existing parent, it is first reparented.
-    The <var>value</var> is then attached as a child of <var>map</var>.
-    A <a>mutation event</a> is dispatched.
-    Returns <var>map</var>.
+    Puts <var>value</var> (a node or a JSON value) at <var>key</var>, replacing
+    and detaching any node there. A new key goes at the end; an existing key
+    keeps its place. Throws a {{TypeError}} if <var>key</var> is `#`, which is
+    reserved for attributes. Setting a key to the node already there does
+    nothing. Returns <var>map</var>.
   </dd>
 
   <dt><code><var>map</var>.delete(<var>key</var>)</code></dt>
-  <dd>
-    Removes the entry for <var>key</var>.
-    If the entry exists, the child node is detached.
-    A <a>mutation event</a> is dispatched.
-    Returns <var>map</var>.
-  </dd>
+  <dd>Removes and detaches the node at <var>key</var>, if any. Returns
+  <var>map</var>.</dd>
 </dl>
 
-<h3 id="list-node-interface">ListNode</h3>
+Maps iterate like {{Map}}: `keys()`, `values()`, `entries()`,
+`forEach()`, and `for…of` over entries, in insertion order.
 
-A {{ListNode}} represents an ordered sequence of node values.
-It corresponds to a JSON array in the wire format.
+<h3 id="list-interface">HypermapList</h3>
+
+A {{HypermapList}} is a sequence of nodes. It corresponds to a JSON array.
 
 <pre class="idl">
 [Exposed=*]
-interface ListNode : CollectionNode {
+interface HypermapList : HypermapNode {
+  constructor();
+  readonly attribute unsigned long size;
   HypermapNode? at(long index);
-  ListNode set(long index, HypermapNode value);
-  ListNode append(HypermapNode value);
-  ListNode prepend(HypermapNode value);
-  ListNode insert(long index, HypermapNode value);
-  ListNode delete(long index);
+  HypermapList set(unsigned long index, any value);
+  HypermapList insert(unsigned long index, any value);
+  HypermapList append(any... values);
+  HypermapList prepend(any... values);
+  HypermapList delete(unsigned long index);
+  object keys();
+  object values();
+  object entries();
+  undefined forEach(Function callback, optional any thisArg);
 };
 </pre>
 
 <dl class="domintro">
   <dt><code><var>list</var>.at(<var>index</var>)</code></dt>
-  <dd>Returns the node at <var>index</var>. Supports negative indices (from the end).</dd>
+  <dd>Returns the node at <var>index</var>, counting back from the end if it
+  is negative, or null.</dd>
 
-  <dt><code><var>list</var>.set(<var>index</var>, <var>value</var>)</code></dt>
+  <dt><code><var>list</var>.set(<var>index</var>, <var>value</var>)</code>,
+  <code><var>list</var>.insert(<var>index</var>, <var>value</var>)</code>,
+  <code><var>list</var>.delete(<var>index</var>)</code></dt>
   <dd>
-    Replaces the node at <var>index</var> with <var>value</var>.
-    The <var>value</var> MUST be a {{HypermapNode}} instance.
-    The previous node at that index, if any, is detached.
-    A <a>mutation event</a> is dispatched.
-    Returns <var>list</var>.
+    Replace, insert before, or remove at <var>index</var>. Throw a
+    {{RangeError}} if <var>index</var> is out of range (for
+    {{HypermapList/insert()}}, it may equal the size), leaving the list
+    unchanged. When <var>value</var> is already in <var>list</var>, it is
+    removed first, and <var>index</var> refers to the list without it.
   </dd>
 
-  <dt><code><var>list</var>.append(<var>value</var>)</code></dt>
-  <dd>
-    Adds <var>value</var> to the end of the list.
-    A <a>mutation event</a> is dispatched.
-    Returns <var>list</var>.
-  </dd>
-
-  <dt><code><var>list</var>.prepend(<var>value</var>)</code></dt>
-  <dd>
-    Adds <var>value</var> to the beginning of the list.
-    A <a>mutation event</a> is dispatched.
-    Returns <var>list</var>.
-  </dd>
-
-  <dt><code><var>list</var>.insert(<var>index</var>, <var>value</var>)</code></dt>
-  <dd>
-    Inserts <var>value</var> at <var>index</var>, shifting subsequent elements.
-    A <a>mutation event</a> is dispatched.
-    Returns <var>list</var>.
-  </dd>
-
-  <dt><code><var>list</var>.delete(<var>index</var>)</code></dt>
-  <dd>
-    Removes the node at <var>index</var>, shifting subsequent elements.
-    The removed node is detached.
-    A <a>mutation event</a> is dispatched.
-    Returns <var>list</var>.
-  </dd>
-
+  <dt><code><var>list</var>.append(...<var>values</var>)</code>,
+  <code><var>list</var>.prepend(...<var>values</var>)</code></dt>
+  <dd>Add nodes or JSON values at the end or the start, keeping their
+  order.</dd>
 </dl>
 
-<h3 id="value-node-interface">ValueNode</h3>
+Lists iterate like arrays: `for…of` gives nodes, and
+{{HypermapList/keys()}}, {{HypermapList/values()}} and
+{{HypermapList/entries()}} give indices, nodes, and both.
 
-A {{ValueNode}} wraps a single primitive value.
+Issue: Web IDL's value iterators require an indexed getter, which lists
+deliberately don't have, so their iteration is defined here rather than with
+an `iterable` declaration.
+
+<h3 id="value-interface">HypermapValue</h3>
+
+A {{HypermapValue}} holds a JSON primitive: null, a boolean, a finite number
+or a string.
 
 <pre class="idl">
 [Exposed=*]
-interface ValueNode : HypermapNode {
+interface HypermapValue : HypermapNode {
+  constructor(any value);
   attribute any value;
-  any toJSON();
-  any toView();
 };
 </pre>
 
-The <dfn for="ValueNode" export>value</dfn> of a {{ValueNode}} MUST be one
-of: `null`, a boolean, a number, or a string. These correspond to the JSON
-primitive types.
-
-<dl class="domintro">
-  <dt><code><var>node</var>.value</code></dt>
-  <dd>The primitive value held by this node.</dd>
-
-  <dt><code><var>node</var>.toJSON()</code></dt>
-  <dd>Returns the primitive value. For {{ValueNode}}, `toJSON()` is lossless by definition.</dd>
-
-  <dt><code><var>node</var>.toView()</code></dt>
-  <dd>Returns the primitive value. For {{ValueNode}}, `toView()` is identical to `toJSON()`.</dd>
-</dl>
+Constructing a {{HypermapValue}} or setting its {{HypermapValue/value}} to
+anything else MUST throw a {{TypeError}}. Setting
+{{HypermapValue/value}} is a change made by a script; it fires no
+<a>input event</a>. Clients change values with {{Hypermap/input()}}.
 
 <h3 id="hypermap-interface">Hypermap</h3>
 
-The {{Hypermap}} interface is the top-level entry point,
-representing a parsed <a>HyperMap resource</a>. It extends {{MapNode}}.
+A {{Hypermap}} is the equivalent of a document. It holds a tree's root, which
+may be a node of any type, and it is where clients and scripts address nodes
+and act on them. It is not itself a node, but it is the last
+{{EventTarget}} in every event path through its tree.
 
 <pre class="idl">
 [Exposed=*]
-interface Hypermap : MapNode {
-  readonly attribute Document? document;
-  static Hypermap fromJSON(USVString json);
-  Promise&lt;sequence&lt;any>> start();
-  ValueNode input(sequence&lt;(DOMString or long)> path, any value);
-  HypermapNode use(sequence&lt;(DOMString or long)> path);
-  HypermapNode nodeFromPath(sequence&lt;(DOMString or long)> path);
+interface Hypermap : EventTarget {
+  constructor(HypermapNode root);
+  readonly attribute HypermapNode root;
+  readonly attribute USVString? url;
+  HypermapNode? node((DOMString or HypermapNode) target);
+  Promise&lt;boolean> input((DOMString or HypermapNode) target, any value);
+  Promise&lt;undefined> use((DOMString or HypermapNode) target, optional any data);
+  any toJSON();
 };
 </pre>
 
 <dl class="domintro">
-  <dt><code><var>hypermap</var>.document</code></dt>
+  <dt><code>new Hypermap(<var>root</var>)</code></dt>
+  <dd>Makes a {{Hypermap}} that isn't connected to a user agent. Throws a
+  "{{HierarchyRequestError}}" {{DOMException}} if <var>root</var> has a parent
+  or is already a {{Hypermap}}'s root.</dd>
+
+  <dt><code><var>hypermap</var>.root</code></dt>
+  <dd>The root of the tree. For a whole resource, it is a {{HypermapMap}};
+  for a script, it is the node that declared the script, and its
+  {{HypermapNode/parentNode}} is null.</dd>
+
+  <dt><code><var>hypermap</var>.url</code></dt>
+  <dd>The resource's <a>base URL</a>, or null for a {{Hypermap}} that wasn't
+  loaded.</dd>
+
+  <dt><code><var>hypermap</var>.node(<var>target</var>)</code></dt>
   <dd>
-    Returns the {{Document}} of the browsing context in which this
-    {{Hypermap}} was loaded, or null if running outside a browser
-    environment.
+    Given a <a>path</a>, returns the node it <a lt="resolve a path">resolves</a>
+    to, or null. Given a node, returns it if it is in this tree, or null.
+    Throws a {{SyntaxError}} for a string that isn't a JSON Pointer.
   </dd>
 
-  <dt><code>Hypermap.fromJSON(<var>json</var>)</code></dt>
-  <dd>Parses a JSON string into a {{Hypermap}} node tree. See [[#parsing]].</dd>
+  <dt><code><var>hypermap</var>.input(<var>target</var>, <var>value</var>)</code></dt>
+  <dd>Sets a value as the client would. See [[#client-actions]].</dd>
 
-  <dt><code><var>hypermap</var>.start()</code></dt>
-  <dd>Walks the node tree and <a lt="load scripts">loads scripts</a> for
-  every {{MapNode}} that declares them. See [[#script-loading]].</dd>
+  <dt><code><var>hypermap</var>.use(<var>target</var>, <var>data</var>)</code></dt>
+  <dd>Uses a control as the client would. See [[#client-actions]].</dd>
 
-  <dt><code><var>hypermap</var>.input(<var>path</var>, <var>value</var>)</code></dt>
-  <dd>
-    Resolves <var>path</var> to a {{ValueNode}}, sets its value, and
-    dispatches an <a>input event</a> on the target node.
-    Returns the target node.
-  </dd>
-
-  <dt><code><var>hypermap</var>.use(<var>path</var>)</code></dt>
-  <dd>
-    Resolves <var>path</var> to a {{HypermapNode}}. If it is not a
-    <a>control</a>, throws a {{TypeError}}. Otherwise, dispatches a
-    <a>use event</a> on it and, unless the event was canceled,
-    <a lt="activate a control">activates</a> it. Returns the target node.
-  </dd>
-
-  <dt><code><var>hypermap</var>.nodeFromPath(<var>path</var>)</code></dt>
-  <dd>
-    Resolves an array of keys and indices to a node by traversing the tree.
-    Each element of <var>path</var> is used as a key (for {{MapNode}}) or
-    index (for {{ListNode}}) to descend one level.
-  </dd>
+  <dt><code><var>hypermap</var>.toJSON()</code></dt>
+  <dd>Returns the root's <a>view</a>.</dd>
 </dl>
+
+To <dfn>resolve a path</dfn> |path| against a {{Hypermap}}:
+
+1. Parse |path| as a JSON Pointer [[!RFC6901]]. If it is not one, throw a
+    {{SyntaxError}}.
+2. Let |node| be the root.
+3. For each reference token |token|:
+    1. If |node| is a {{HypermapMap}}, set |node| to its child at |token|.
+    2. Otherwise, if |node| is a {{HypermapList}} and |token| is `0` or a
+        decimal number without leading zeros that is less than its size,
+        set |node| to its child at that index.
+    3. Otherwise, or if there is no such child, return null.
+4. Return |node|.
+
+<div class="note">
+`-`, which JSON Pointer uses for the position after a list's last item,
+resolves to nothing: it never names a node.
+</div>
+
+<h4 id="client-actions">Client Actions</h4>
+
+{{Hypermap/input()}} and {{Hypermap/use()}} are how a client — a person, or a
+program acting for one — interacts with a resource. They are asynchronous,
+because a resource's scripts run in isolation (see [[#scripts]]) and can
+cancel what the client does. If the {{Hypermap}} has been replaced by
+navigation, both reject with an "{{InvalidStateError}}" {{DOMException}}.
+Paths that resolve to nothing reject with a "{{NotFoundError}}"
+{{DOMException}}.
+
+The <dfn method for=Hypermap>input(<var>target</var>, <var>value</var>)</dfn>
+method steps are:
+
+1. Let |node| be the node |target| identifies. It MUST be a
+    {{HypermapValue}}, and |value| a JSON primitive; otherwise reject with a
+    {{TypeError}}.
+2. <a>Fire a client event</a> named `beforeinput`, using
+    {{HypermapInputEvent}} with {{HypermapInputEvent/value}} |value|, at
+    |node|. If it was canceled, resolve with false.
+3. Set |node|'s {{HypermapValue/value}} to |value|.
+4. <a>Fire a client event</a> named `input`, likewise, and resolve with
+    true.
+
+The <dfn method for=Hypermap>use(<var>target</var>, <var>data</var>)</dfn>
+method steps are:
+
+1. Let |control| be the node |target| identifies. If it is not a
+    <a>control</a>, reject with a {{TypeError}}.
+2. If |data| is given, match it against |control|: an object against a map's
+    keys, an array against a list's indices, and a primitive against a
+    {{HypermapValue}}, recursively. If any part of |data| has no matching
+    node of the right type, reject with a {{TypeError}} or
+    "{{NotFoundError}}" {{DOMException}} before changing anything.
+3. For each matched value, in order, {{Hypermap/input()}} it.
+4. <a>Fire a client event</a> named `use`, using {{HypermapUseEvent}}, at
+    |control|. If it was canceled, resolve.
+5. If |control| has an `href`, <a>activate</a> it, and resolve or reject
+    when that completes. A {{Hypermap}} not connected to a user agent does
+    nothing further.
+
+To <dfn>fire a client event</dfn> at a node, dispatch it in the tree (see
+[[#events]]) and, in a user agent running scripts, at the same node in the
+<a>replica</a> of every script instance whose subtree contains it. The event
+was canceled if any of these dispatches canceled it.
+
+Inside a script, {{Hypermap/input()}} and {{Hypermap/use()}} are carried out
+by the user agent on its tree, with |target|'s <a>path</a> taken relative to
+the script's node, so a script can only act within its subtree.
 
 <h3 id="parsing">Parsing</h3>
 
-The <code>Hypermap.fromJSON(<var>json</var>)</code> static method parses a JSON
-string into a {{Hypermap}} node tree. The algorithm is as follows:
+To <dfn export>parse a HyperMap resource</dfn> from a byte sequence, parse it
+as JSON, throwing a {{SyntaxError}} if that fails, and throw a {{TypeError}}
+if the result is not an object. Then <a>build a tree</a> from it.
 
-To <dfn export>parse a HyperMap resource</dfn> from a JSON string |json|:
+To <dfn>build a tree</dfn> from a JSON value |json|, which
+{{HypermapNode/from()}} also does, work from the top down:
 
-1. Let |result| be the result of parsing |json| using a JSON reviver that
-    applies the following rules to each value:
+1. Make the node for |json|: a {{HypermapList}} for an array, a
+    {{HypermapMap}} for an object, and otherwise a {{HypermapValue}}, which
+    throws a {{TypeError}} for anything that is not a JSON primitive.
+2. For a list, build and append a node for each item.
+3. For an object:
+    1. If it has a `#` member, it MUST be an object; otherwise throw a
+        {{TypeError}}. Set the map's <a for="HypermapNode">attributes</a> to
+        the result of <a>reading attributes</a> from it.
+    2. Build and set a node for every other member, in order.
+    3. If the `#` member has a valid `children` member, then for each of its
+        entries whose key names a child that is a list or a value, set that
+        child's attributes to the result of <a>reading attributes</a> from
+        the entry.
 
-    1. If |value| is a JSON primitive (null, boolean, number, or string),
-        return a new {{ValueNode}} with its value set to |value|.
-
-    2. If |value| is a JSON array, return a new {{ListNode}} whose elements
-        are the recursively converted items of the array.
-
-    3. If |value| is a JSON object:
-        1. If |value| has a `#` key, let |attrs| be its value. |attrs| MUST
-            be a JSON object; otherwise, throw a {{TypeError}}.
-        2. Remove the `#` key from |value|.
-        3. Let |node| be a new {{MapNode}} with the remaining key-value pairs
-            as children, each recursively converted.
-        4. If |attrs| exists, set |node|'s <a for="HypermapNode">attributes</a>
-            to the result of <a>reading attributes</a> from |attrs|.
-        5. If |attrs| has a valid `children` member, then for each |key| →
-            |childAttrs| of it, if |node| has a child at |key| that is a
-            {{ListNode}} or {{ValueNode}}, set that child's
-            <a for="HypermapNode">attributes</a> to the result of
-            <a>reading attributes</a> from |childAttrs|.
-        6. Return |node|.
-
-To <dfn>read attributes</dfn> from an <a>attributes object</a> |attrs|,
-return a copy of |attrs| without its `children` member and without any member
+To <dfn>read attributes</dfn> from an <a>attributes object</a>, copy it
+without its `children` and `capability` members, and without any member
 defined in [[#attributes-key]] whose value is invalid. Members with
 <a>extension names</a> are copied unchanged.
 
-2. Assert: |result| is a {{MapNode}} (since the top level MUST be a JSON
-    object per [[#top-level-structure]]).
-3. Wrap |result| in a new {{Hypermap}} instance and return it.
+<div class="note">
+Working from the top down means the `#` member is always read knowing that it
+holds attributes, never parsed as data first. Implementations should build
+iteratively, so that any depth JSON can express can be parsed.
+</div>
 
+A user agent parsing a resource it fetched also takes each map's `capability`
+member, if it is valid, and holds it for that node (see [[#capabilities]]).
 
 <h2 id="events">Events</h2>
 
-The HyperMap data model uses events to signal changes and interactions.
+<h3 id="event-dispatch">Event Dispatch</h3>
 
-<h3 id="mutation-events">Mutation Events</h3>
+Events dispatched at a node follow the DOM's
+<a href="https://dom.spec.whatwg.org/#concept-event-dispatch">dispatch</a>
+algorithm [[!DOM]], with the node's ancestors as its parents, and the
+{{Hypermap}} as the root's parent:
 
-A <dfn export>mutation event</dfn> is an {{Event}} with the name `"mutation"`.
+1. The event path is computed once, when dispatch starts: the target, its
+    ancestors, and the {{Hypermap}} whose root is the top of the tree, if
+    any.
+2. <strong>Capture phase</strong>: listeners registered with `capture: true`
+    are invoked from the {{Hypermap}} down to the target's parent.
+3. <strong>Target phase</strong>: the target's capture listeners, then its
+    other listeners.
+4. <strong>Bubble phase</strong>: if the event bubbles, listeners from the
+    target's parent up to the {{Hypermap}}.
 
-Whenever a tree-modifying operation occurs on a {{MapNode}} or
-{{ListNode}} — specifically {{MapNode/set()}}, {{MapNode/delete()}},
-{{ListNode/set()}}, {{ListNode/append()}}, {{ListNode/prepend()}},
-{{ListNode/insert()}}, or {{ListNode/delete()}} — a <a>mutation event</a> MUST
-be dispatched on the global object (`window` in browser environments).
+{{Event/target}}, {{Event/currentTarget}}, {{Event/eventPhase}},
+{{Event/composedPath()}}, {{Event/stopPropagation()}},
+{{Event/stopImmediatePropagation()}}, {{Event/cancelBubble}} and
+{{Event/preventDefault()}} (ignored in passive listeners) behave as they do
+for the DOM, as do the `capture`, `once`, `passive` and `signal` listener
+options. An exception thrown by a listener is reported and doesn't stop
+dispatch.
 
-<div class="note">
-The current mutation event model dispatches synchronously on the global object.
-This is analogous to the deprecated DOM Mutation Events, which were replaced by
-{{MutationObserver}} in [[!DOM]] due to performance concerns. Future versions
-of this specification are expected to adopt an observer-based model, where
-scripts register observers on specific nodes and receive batched, asynchronous
-notifications of changes within their subtree. This would align with both the
-DOM's current approach and HyperMap's scoped script model, where each script
-naturally observes only its own portion of the tree.
-</div>
-
-<h3 id="input-events">Input Events</h3>
-
-An <dfn export>input event</dfn> is a {{CustomEvent}} with the name `"input"`.
-It is dispatched when {{Hypermap/input()}} is called.
-
-The event's {{CustomEvent/detail}} object contains a `target` property
-referencing the {{ValueNode}} whose value was set.
-
-Input events are dispatched on the target node and <a>bubble</a> up the tree.
+Events never cross the boundary of a <a>HyperMap resource</a>, just as DOM
+events do not cross the boundary of an `<iframe>`. A client using a resource
+is in the position of a user clicking a button: it causes events, but it does
+not receive the resource's own.
 
 <h3 id="use-events">Use Events</h3>
 
-A <dfn export>use event</dfn> is a {{CustomEvent}} with the name `"use"`. It
-is dispatched when {{Hypermap/use()}} is called.
+A <dfn export>use event</dfn> is a {{HypermapUseEvent}} named `use`, fired by
+{{Hypermap/use()}} at a <a>control</a>. It bubbles and is cancelable. Its
+default action is to <a>activate</a> the control, so a listener that calls
+{{Event/preventDefault()}} stops the request from being made, and scripts can
+handle a control themselves.
 
-The event's {{CustomEvent/detail}} object contains a `target` property
-referencing the {{HypermapNode}} that was used.
+Unlike {{Event}}, a {{HypermapUseEvent}} bubbles and is cancelable unless its
+<var>eventInitDict</var> says otherwise.
 
-Use events are dispatched on the target node, <a>bubble</a> up the tree, and
-are cancelable. Their default action is to
-<a lt="activate a control">activate the control</a>, so a listener that calls
-{{Event/preventDefault()}} stops the request from being made. Scripts can use
-this to handle a control themselves.
+<pre class="idl">
+[Exposed=*]
+interface HypermapUseEvent : Event {
+  constructor(optional DOMString type = "use", optional EventInit eventInitDict = {});
+};
+</pre>
 
-<h3 id="event-bubbling">Event Bubbling</h3>
+<h3 id="input-events">Input Events</h3>
 
-As defined in [[#node-event-dispatch]], events dispatched on any
-{{HypermapNode}} propagate through the tree via capture and bubble phases.
-This enables listeners at any level of the tree to observe events from their
-descendants.
+{{Hypermap/input()}} fires two events at the {{HypermapValue}} it changes,
+both {{HypermapInputEvent}}s that bubble: <dfn export>beforeinput</dfn>,
+which is cancelable and fires before the change, and
+<dfn export lt="input event">input</dfn>, which fires after it. Their
+{{HypermapInputEvent/value}} is the new value.
 
+<pre class="idl">
+[Exposed=*]
+interface HypermapInputEvent : Event {
+  constructor(DOMString type, optional HypermapInputEventInit eventInitDict = {});
+  readonly attribute any value;
+};
 
-<h2 id="scripts">Script Execution</h2>
+dictionary HypermapInputEventInit : EventInit {
+  any value = null;
+};
+</pre>
 
-HyperMap supports code on demand: servers can include script references in
-their responses, and clients execute those scripts.
+A {{HypermapInputEvent}} bubbles unless its <var>eventInitDict</var> says
+otherwise, and is cancelable by default only when its type is `beforeinput`.
+
+Input events mean that the client changed a value. Changes made by scripts,
+such as setting {{HypermapValue/value}}, don't fire them; observers see both
+(see [[#observation]]).
+
+<h2 id="observation">Observation</h2>
+
+Changes to a tree are observed with a {{HypermapMutationObserver}}, which
+follows the DOM's {{MutationObserver}}: records are queued as changes happen,
+and delivered in batches from a microtask.
+
+<pre class="idl">
+[Exposed=*]
+interface HypermapMutationObserver {
+  constructor(HypermapMutationCallback callback);
+  undefined observe(HypermapNode target, optional HypermapMutationObserverInit options = {});
+  undefined disconnect();
+  sequence&lt;HypermapMutationRecord> takeRecords();
+};
+
+callback HypermapMutationCallback = undefined (sequence&lt;HypermapMutationRecord> mutations, HypermapMutationObserver observer);
+
+dictionary HypermapMutationObserverInit {
+  boolean children = false;
+  boolean values;
+  boolean attributes;
+  boolean subtree = false;
+  boolean valueOldValue;
+  boolean attributeOldValue;
+  sequence&lt;DOMString> attributeFilter;
+};
+
+[Exposed=*]
+interface HypermapMutationRecord {
+  readonly attribute DOMString type;
+  readonly attribute HypermapNode target;
+  readonly attribute (DOMString or unsigned long)? key;
+  [SameObject] readonly attribute FrozenArray&lt;HypermapNode> addedNodes;
+  [SameObject] readonly attribute FrozenArray&lt;HypermapNode> removedNodes;
+  readonly attribute DOMString? attributeName;
+  readonly attribute any oldValue;
+};
+</pre>
+
+A record's {{HypermapMutationRecord/type}} is:
+
+: `"children"`
+:: A map's or list's children changed. {{HypermapMutationRecord/target}} is
+    the map or list, {{HypermapMutationRecord/key}} the key or index, and
+    {{HypermapMutationRecord/addedNodes}} and
+    {{HypermapMutationRecord/removedNodes}} what was added and removed there.
+    Replacing a key or index is one record; moving a node is a removal from
+    its old parent followed by an addition to the new one.
+: `"value"`
+:: A {{HypermapValue}}'s value changed.
+: `"attributes"`
+:: An attribute named {{HypermapMutationRecord/attributeName}} was set or
+    removed.
+
+Unlike the DOM, HyperMap observes values like any other change: in HyperMap,
+values are the data.
+
+{{HypermapMutationObserver/observe()}} works like the DOM's
+{{MutationObserver/observe()}}: setting `valueOldValue`,
+`attributeOldValue` or `attributeFilter` implies the corresponding type; at
+least one of `children`, `values` and `attributes` must be true, or it throws
+a {{TypeError}}; observing a node again replaces the options; and only
+changes to the node itself are observed unless `subtree` is true. Each
+observer gets one record per change, however many of its registrations match,
+with an old value if any of them asked for one.
+
+<h2 id="scripts">Scripts</h2>
+
+HyperMap supports code on demand: servers can declare scripts in their
+resources, and user agents run them, in isolation.
 
 <h3 id="script-declaration">Script Declaration</h3>
 
-Scripts are declared in the <a for="HypermapNode">attributes</a> of any {{MapNode}}
-using the `scripts` key. The value MUST be an array of strings, each being a
-URL (absolute or relative) pointing to a script resource.
+Scripts are declared with the `scripts` member of a node's
+<a for="HypermapNode">attributes</a>: an array of URLs, resolved against the
+resource's <a>base URL</a>. Any node can declare scripts: a map in its own
+`#` key, and a list or value in its parent's `children` member.
 
 <div class="example" id="example-script-declaration">
-A resource with scripts at multiple levels of the tree:
-
 <pre highlight="json">
 {
   "#": {
@@ -844,382 +1012,413 @@ A resource with scripts at multiple levels of the tree:
     "scripts": ["/js/portfolio-summary.js"]
   },
   "AAPL": {
-    "#": {
-      "href": "/stocks/AAPL",
-      "scripts": ["/js/price-stream.js"]
-    },
+    "#": { "href": "/stocks/AAPL", "scripts": ["/js/price-stream.js"] },
     "price": 187.42
   },
   "GOOG": {
-    "#": {
-      "href": "/stocks/GOOG",
-      "scripts": ["/js/price-stream.js"]
-    },
+    "#": { "href": "/stocks/GOOG", "scripts": ["/js/price-stream.js"] },
     "price": 141.80
   }
 }
 </pre>
 
-Each stock node loads its own price streaming script. The root loads a
-portfolio summary script. The same script URL may appear on multiple nodes —
-each instance runs independently with its own scoped reference.
+Each stock runs its own instance of the price streaming script, and the root
+runs a portfolio summary.
 </div>
 
-<h3 id="script-loading">Script Loading</h3>
+<h3 id="script-modules">Script Modules</h3>
 
-When {{Hypermap/start()}} is called, the <a>HyperMap user agent</a> walks the
-node tree and begins loading scripts for every {{MapNode}} that declares them.
+A script is an ECMAScript module whose default export is a function. The user
+agent calls it once for each node that declares the script — an
+<dfn>instance</dfn> of the script — with two arguments:
 
-To <dfn export>load scripts</dfn> for a {{MapNode}} |node|:
+1. A {{Hypermap}} whose {{Hypermap/root}} is the declaring node and whose
+    {{Hypermap/url}} is the resource's <a>base URL</a>.
+2. An object whose `signal` is an {{AbortSignal}} that is aborted when the
+    instance stops.
 
-1. Let |scripts| be the `scripts` array from |node|'s
-    <a for="HypermapNode">attributes</a>, or an empty array if not present.
-
-2. For each |scriptURL| in |scripts|, in parallel:
-    1. Resolve |scriptURL| against the resource's <a>base URL</a>.
-    2. Load the script as an ECMAScript module using dynamic `import()`.
-    3. The script's `hypermap` global MUST be set to |node|.
-        See [[#script-environment]].
-
-Scripts load asynchronously. No ordering is guaranteed between scripts on the
-same node or across different nodes.
-
-<h4 id="reactive-script-loading">Reactive Script Loading</h4>
-
-Script loading is reactive to tree mutations. When a tree mutation adds or
-modifies a `scripts` attribute on a {{MapNode}}, the <a>HyperMap user agent</a>
-MUST <a>load scripts</a> for that node.
-
-When a {{MapNode}} is removed from the tree, any scripts that are still loading
-for that node MUST be cancelled. Scripts that have already loaded SHOULD be
-given an opportunity to clean up (e.g., closing network connections) before
-being discarded.
-
-<div class="note">
-A script may modify the tree in ways that trigger further script loading. For
-example, a script could modify the `scripts` array in a child node's
-<a for="HypermapNode">attributes</a>, causing new scripts to be loaded for that
-node. This enables dynamic composition of behavior.
-</div>
-
-<h3 id="script-environment">Script Environment</h3>
-
-Scripts loaded by a {{MapNode}} execute as ECMAScript modules. Each script
-receives a `hypermap` global that references the {{MapNode}} whose
-<a for="HypermapNode">attributes</a> declared it — not the root of the tree.
-
-This scoping ensures that scripts are composable: a script that manages a
-stock price stream only needs to know about its own node, not the structure
-of the larger tree. The same script can be attached to multiple nodes and each
-instance operates independently.
-
-<div class="note">
-Implementations SHOULD isolate script execution contexts to prevent scripts
-from accessing nodes outside their scope through global state. The mechanism
-for achieving this isolation (e.g., Secure ECMAScript compartments, iframes,
-or similar sandboxing) is implementation-defined.
-</div>
-
-Scripts interact with their portion of the HyperMap tree through the node
-interfaces defined in [[#model]]. A script may:
-
-- Read values using {{MapNode/at()}} and {{ListNode/at()}}
-- Modify the tree using {{MapNode/set()}}, {{MapNode/delete()}},
-    {{ListNode/append()}}, and related methods
-- Listen for events using {{EventTarget}}'s `addEventListener()` — events
-    from descendant nodes will <a>bubble</a> up through the script's node
-- Establish network connections (e.g., {{EventSource}}, {{WebSocket}}) to
-    update the tree reactively
-
-<div class="example" id="example-websocket-script">
-A script that streams price updates for a single stock. This script is
-attached to a stock node and only modifies its own subtree:
-
+<div class="example" id="example-script-module">
 <pre highlight="javascript">
-// `hypermap` refers to the MapNode this script is attached to,
-// e.g. the "AAPL" node, not the root.
-const href = hypermap.attributes.href;
-const stockSocket = new WebSocket(`wss://example.com${href}/stream`);
-
-stockSocket.onmessage = (event) => {
-  const msg = JSON.parse(event.data);
-  hypermap.set("price", new ValueNode(msg.price));
+// price-stream.js
+export default (hypermap, { signal }) => {
+  const socket = new WebSocket(new URL('stream', hypermap.url));
+  socket.onmessage = (event) => {
+    hypermap.root.at('price').value = JSON.parse(event.data).price;
+  };
+  signal.addEventListener('abort', () => socket.close());
 };
 </pre>
 </div>
 
+The function may be asynchronous. A module that fails to load, or has no
+default export function, and an instance that throws, are reported (see
+{{HypermapFrame}}'s `error` event), and don't affect other scripts.
 
-<h2 id="processing-model">Processing Model</h2>
+<h3 id="script-scope">Script Scope</h3>
 
-This section defines the end-to-end lifecycle of a <a>HyperMap resource</a>
-from initial load through interaction.
+An instance can reach only the node that declares it and the subtree below
+it. Its {{Hypermap}}'s root has no parent; every path it resolves starts at
+that node; its {{Hypermap/input()}} and {{Hypermap/use()}} act only within
+it; and it receives events only for nodes in it. This is security, but it
+also makes a node and its script a self-contained component that can be
+moved, reused or transcluded without changes.
 
-<h3 id="resource-lifecycle">Resource Lifecycle</h3>
+An outer script sees into a nested scripted subtree, as a parent sees its
+children; the two share data, not authority.
 
-When a <a>HyperMap user agent</a> loads a resource, it performs the following
-steps:
+<h3 id="script-isolation">Script Isolation</h3>
 
-1. Fetch the resource from the network, including any applicable credentials
-    for <a>user agent requests</a>.
-2. <a>Parse the HyperMap resource</a> from the response body to produce a
-    {{Hypermap}} node tree.
-3. Set the <a>base URL</a> to the response's final URL (after redirects).
-4. If running in a browser, set the {{Hypermap}}'s {{Hypermap/document}}
-    attribute to the enclosing {{Document}}.
-5. Call {{Hypermap/start()}} to <a>load scripts</a> for all {{MapNode}}s in
-    the tree that declare them.
-6. The resource is now live — scripts may modify the tree, listen for events,
-    and establish network connections.
+User agents run scripts in isolation from the client, from each other, and
+from anything holding authority:
 
-When <a>navigation</a> occurs (via <a lt="activate a control">control activation</a> or equivalent),
-the current resource's lifecycle ends: pending script loads are cancelled,
-the node tree is discarded, and the lifecycle begins again from step 1 with
-the new resource.
+* Each <a>instance</a> works on a <dfn>replica</dfn> of its subtree, which it reads
+    and writes synchronously. Changes travel between replicas and the user
+    agent's tree asynchronously (see [[#replicas]]).
+* Scripts with different URLs run in different realms. Instances of the same
+    script share a realm, and so the module's state, as instances of a
+    custom element class do.
+* Realms have an opaque origin: no cookies, storage or other state of the
+    client's, and requests that carry `Origin: null`, no credentials and no
+    `Referer`.
+* Scripts' connections (<code>fetch()</code>, {{WebSocket}}, {{EventSource}}) are
+    limited to the resource's origin and the script's origin. Module imports
+    are not limited.
+* Capabilities and keys never enter a realm (see [[#capabilities]]).
 
+<div class="note">
+A browser-based user agent implements a realm as an `<iframe>` with
+`sandbox="allow-scripts"`, which gives it an opaque origin, connected to the
+user agent by a single {{MessagePort}}, and limits its requests with a
+Content Security Policy `connect-src` directive. When ShadowRealm is
+available, it can serve instead, inside such a frame. A native user agent
+uses a separate JavaScript context or isolate per script.
+</div>
+
+Scripts have the APIs of their realm that involve no origin, such as timers,
+{{SubtleCrypto}}, `fetch()` and {{WebSocket}}. User agents will also
+provide APIs scoped to the resource's origin, such as storage.
+
+Issue: Define the provided APIs: storage, locks, and a broadcast channel
+between open resources of the same origin.
+
+<h3 id="script-lifecycle">Script Lifecycle</h3>
+
+When a resource is committed to a frame, the user agent starts an instance
+for every (node, script URL) pair declared in its tree. After that, it keeps
+instances in step with the tree: when nodes that declare scripts are added,
+it starts their instances; when they are removed, or their `scripts`
+attribute changes, it stops the instances that no longer apply. When the
+resource is replaced or the frame closed, it stops them all.
+
+To stop an instance, the user agent aborts its signal, stops syncing its
+replica, and makes its {{Hypermap}}'s {{Hypermap/input()}} and
+{{Hypermap/use()}} reject. Code the instance has already started can't be
+forced to stop, but its view of the tree goes dead. Once a realm has no
+instances, the user agent discards it.
+
+<h3 id="replicas">Replicas</h3>
+
+The user agent's tree is the authority. Changes reach replicas, and changes
+made in replicas reach the user agent's tree, as operations with paths taken
+at the moment of the change. User agents MUST make every replica converge
+with its subtree in the user agent's tree once messages stop, whatever order
+they cross in.
+
+<div class="note">
+The polyfill does this by having replicas apply their scripts' changes at
+once and keep them pending. When an operation from the user agent arrives, a
+replica undoes its pending changes, applies the operation, and redoes them;
+the user agent answers each change in order. With ordered channels, both
+sides then apply the same operations in the same order. Moves are sent as
+moves, so nodes keep their identity in the replica.
+</div>
+
+Issue: Concurrent edits to the same list converge, but indices are not
+transformed, so a script's insert can land elsewhere than intended when the
+user agent's tree changed underneath it.
+
+Client events fired with <a>fire a client event</a> reach an instance after
+every change that preceded them, so an `input` listener sees the new value in
+its replica.
+
+<h2 id="user-agent-interface">The User Agent Interface</h2>
+
+A <dfn export>HyperMap user agent</dfn> is software that fetches
+<a>HyperMap resources</a>, holds their trees and any authority they grant,
+runs their scripts, and navigates. In a web page, the user agent interface is
+how the page acts as one; scripts never see it.
+
+<pre class="idl">
+partial interface Navigator {
+  [SameObject] readonly attribute HypermapUserAgent hypermap;
+};
+
+[Exposed=Window]
+interface HypermapUserAgent {
+  Promise&lt;HypermapFrame> open(USVString url);
+};
+
+[Exposed=Window]
+interface HypermapFrame : EventTarget {
+  readonly attribute Hypermap? hypermap;
+  readonly attribute USVString? url;
+  readonly attribute unsigned short status;
+  readonly attribute boolean closed;
+  readonly attribute boolean canGoBack;
+  readonly attribute boolean canGoForward;
+  any capabilityFor((DOMString or HypermapNode) target);
+  Promise&lt;undefined> navigate(USVString url);
+  Promise&lt;undefined> back();
+  Promise&lt;undefined> forward();
+  undefined close();
+};
+</pre>
+
+<dl class="domintro">
+  <dt><code>navigator.hypermap.open(<var>url</var>)</code></dt>
+  <dd>Opens a new frame and <a>loads</a> <var>url</var> into it, resolving
+  with the frame once its resource is committed, or rejecting as loading
+  does.</dd>
+
+  <dt><code><var>frame</var>.hypermap</code></dt>
+  <dd>The current resource's {{Hypermap}}, or null once the frame is
+  closed.</dd>
+
+  <dt><code><var>frame</var>.url</code>, <code><var>frame</var>.status</code></dt>
+  <dd>The current resource's <a>base URL</a>, and the HTTP status it was
+  served with.</dd>
+
+  <dt><code><var>frame</var>.capabilityFor(<var>target</var>)</code></dt>
+  <dd>The capability the user agent holds for a control, or null. See
+  [[#capabilities]].</dd>
+
+  <dt><code><var>frame</var>.navigate(<var>url</var>)</code></dt>
+  <dd><a>Loads</a> <var>url</var>, resolved against the current resource, and
+  adds it to the frame's history.</dd>
+
+  <dt><code><var>frame</var>.back()</code>, <code><var>frame</var>.forward()</code></dt>
+  <dd>Load the previous or next entry in the frame's history, fetching it
+  again with GET. Reject with an "{{InvalidStateError}}" {{DOMException}} if
+  there is none.</dd>
+
+  <dt><code><var>frame</var>.close()</code></dt>
+  <dd>Stops the frame's scripts, discards its resource, and fires `close`.
+  Afterwards, {{HypermapFrame/navigate()}}, {{HypermapFrame/back()}} and
+  {{HypermapFrame/forward()}} reject with an "{{InvalidStateError}}"
+  {{DOMException}}.</dd>
+</dl>
+
+A {{HypermapFrame}} fires these events:
+
+: `navigate`
+:: A new resource was committed: {{HypermapFrame/hypermap}} has changed.
+: `load`
+:: The current resource's scripts have all started, or failed to.
+: `error`
+:: A script failed to load or threw. An {{ErrorEvent}} where available.
+: `close`
+:: The frame was closed.
+
+<div class="note">
+The frame plays the part of an `<iframe>`: it is a navigable container for one
+resource at a time, with its own history, and its resource's events stay
+inside it. A transcluded resource could be modelled as a nested frame.
+</div>
 
 <h2 id="fetching">Fetching and Navigation</h2>
 
+<h3 id="requests">Requests</h3>
+
+Every request a user agent makes while processing a <a>HyperMap resource</a>
+— loading, <a lt="activate">activation</a>, resource hints, and script
+loading — MUST:
+
+* include `Accept: application/vnd.hypermap+json`, except for scripts;
+* omit credentials: no cookies, and no HTTP authentication, client
+    certificates or other authority the user agent holds implicitly (see
+    [[#no-ambient-authority]]);
+* omit the `Referer` header [[RFC9110]];
+* follow redirects.
+
+A browser-based user agent makes them as CORS requests.
+
+<h3 id="loading">Loading</h3>
+
+To <dfn lt="load|loads">load</dfn> a request into a frame:
+
+1. If the frame is already loading, abort that load; its promise rejects with
+    an "{{AbortError}}" {{DOMException}}.
+2. Fetch the request. If that fails, reject with a {{TypeError}}, and leave
+    the frame as it was.
+3. If the response's status is 204 or 205, stop: the frame stays where it is.
+4. If the response's media type is not
+    <a>`application/vnd.hypermap+json`</a> (ignoring parameters and case),
+    reject with a {{TypeError}}. Otherwise <a>parse a HyperMap resource</a>
+    from its body, rejecting if that throws.
+5. <strong>Commit</strong> the resource: the previous {{Hypermap}} is discarded, a
+    new one is made with the response's final URL as its <a>base URL</a>,
+    the frame's {{HypermapFrame/status}} becomes the response's status, the
+    history is updated, `navigate` is fired, and the resource's scripts are
+    started (see [[#script-lifecycle]]), after which `load` is fired.
+
+A response with an error status and a HyperMap body is committed like any
+other, as a browser shows an error page; {{HypermapFrame/status}} tells the
+client what happened. A response that is not a HyperMap resource is not.
+
 <h3 id="control-activation">Control Activation</h3>
 
-When a <a>control</a> is activated (via {{Hypermap/use()}} or equivalent client
-interaction, unless the <a>use event</a> was canceled), the
-<a>HyperMap user agent</a> SHOULD perform the following:
+To <dfn>activate</dfn> a <a>control</a> |control|:
 
-To <dfn export>activate a control</dfn> on a {{MapNode}} |control|:
-
-1. If |control|'s <a for="HypermapNode">attributes</a> have no `href`,
-    return. (It is an <a>event-only control</a>.)
-2. Let |href| be |control|'s <a for="HypermapNode">attributes</a>' `href`.
-3. Let |method| be |control|'s <a for="HypermapNode">attributes</a>' `method`,
-    defaulting to `"GET"`.
-4. Resolve |href| against the resource's <a>base URL</a> to obtain |url|.
-5. Let |data| be the contents of |control|, without `#` keys at any depth.
-6. If |method| is `"GET"`, serialize |data| as URL-encoded query parameters
-    and append them to |url|. Fetch |url| with method GET.
-7. Otherwise, serialize |data| as JSON. Fetch |url| with the specified
-    |method|, a `Content-Type` of `application/json`, and the serialized JSON
-    as the request body.
-8. Process the response as defined in [[#form-submission]].
-
-<h3 id="form-submission">Form Submission</h3>
-
-A <dfn export>form submission</dfn> occurs when a <a>control</a> is activated.
-The child nodes of the control
-(excluding the `#` key) serve as form fields — analogous to input elements
-in an HTML form.
-
-To populate a form, a client calls {{Hypermap/input()}} on the {{ValueNode}}
-children of the control to set their values before activation.
-
-<div class="example" id="example-form-submission">
-A control for placing a stock order:
-
-<pre highlight="json">
-{
-  "placeOrder": {
-    "#": { "href": "/stocks/AAPL/orders/", "method": "POST" },
-    "quantity": 0
-  }
-}
-</pre>
-
-The client sets the `quantity` value via `hypermap.input(["placeOrder",
-"quantity"], 10)`, then activates the control via
-`hypermap.use(["placeOrder"])`.
-</div>
-
-After submitting the request, the <a>HyperMap user agent</a> processes the
-response as follows:
-
-1. If the response is a redirect (3xx with a `Location` header), the user
-    agent MUST follow the redirect and <a lt="navigation">navigate</a> to the
-    target URL.
-
-2. If the response is a success (2xx) with a <a>HyperMap resource</a> body,
-    the user agent <a lt="parse a HyperMap resource">parses</a> it and
-    <a lt="navigation">navigates</a> to the new resource.
+1. If |control| has no `href`, return. (It is an <a>event-only control</a>.)
+2. Let |url| be its `href`, resolved against the resource's
+    <a>base URL</a>, and |method| its `method`, defaulting to `"GET"`.
+3. Let |data| be |control|'s <a>source</a> without `#` members at any depth:
+    its form fields.
+4. If |method| is `"GET"`, for each of |data|'s members, set a query
+    parameter of |url| with its name, replacing any of the same name: a
+    string as it is, a number or boolean as its JSON text, null as the empty
+    string, and an object or array as its JSON text.
+5. Otherwise, make the body |data| serialized as JSON, with
+    `Content-Type: application/json`.
+6. If the user agent holds a capability for |control|, present it (see
+    [[#capabilities]]).
+7. <a>Load</a> the request, adding the result to the frame's history.
 
 <div class="note">
-Servers SHOULD respond to form submissions with a redirect (e.g., 303 See
-Other) rather than a direct response. This is the Post/Redirect/Get pattern,
-as used in HTML form submission — the redirect ensures the resulting page is a
-GET-able resource, preventing duplicate submissions when the user navigates
-back.
+Servers should answer form submissions with a redirect, such as
+`303 See Other`, as with HTML forms: the result is then a resource that can
+be fetched again with GET.
 </div>
+
+<h3 id="resource-hints">Resource Hints</h3>
+
+When a resource is committed, the user agent MAY fetch the target of a control
+with the `prefetch` relation type early, and SHOULD for `preload`, if the
+control's method is `"GET"` and it has no form fields, and use the response
+if the control is activated. It MAY open connections early to the origins of
+controls with `preconnect`.
 
 <h3 id="content-negotiation">Content Negotiation</h3>
 
-Clients requesting HyperMap resources SHOULD include
-`application/vnd.hypermap+json` in their `Accept` header.
-
-Servers MUST respond with the `application/vnd.hypermap+json` content type when
-the client requests a HyperMap resource with a matching `Accept` header.
-
-Servers MAY also respond with `text/html` when the client accepts HTML (see
-[[#browser-delivery]]).
-
-Servers that choose the representation based on `Accept` MUST send
-`Vary: Accept`, so that caches, including responses fetched for
-<a>relation types</a> such as `prefetch`, are not reused for the other
+Servers MUST respond with the `application/vnd.hypermap+json` media type when
+the client asks for it. Servers that also serve other representations at the
+same URL, such as HTML for people, and choose by the `Accept` header, MUST
+send `Vary: Accept`, so that caches, including responses fetched as
+<a lt="relation type">resource hints</a>, are not reused for the other
 representation.
 
+<h2 id="serving">Serving HyperMap</h2>
+
+A service serves its resources as JSON with a few headers, and nothing else:
+the client brings its own user agent. Services MUST send:
+
+* `Access-Control-Allow-Origin: *` on resources and on script files, so that
+    user agents in web pages on any origin can read them [[!FETCH]];
+* answers to CORS preflight requests, which user agents send before
+    activating a control with a JSON body or a capability, with
+    `Access-Control-Allow-Methods` and `Access-Control-Allow-Headers`
+    naming `Authorization` explicitly, since `*` does not cover it.
+
+Services SHOULD send `Referrer-Policy: no-referrer`.
+
+Services MUST NOT make decisions based on the `Origin` header, including on
+WebSocket connections: scripts' requests carry `Origin: null`, the origin of
+a client page says nothing about the client's authority, and authority comes
+from capabilities.
+
+<div class="note">
+With no ambient authority (see [[#no-ambient-authority]]),
+`Access-Control-Allow-Origin: *` exposes nothing that a direct request
+couldn't get anyway.
+</div>
 
 <h2 id="user-agents">User Agents</h2>
 
-*This section is non-normative where noted.*
-
-A <dfn export>HyperMap user agent</dfn> is any software that fetches, parses,
-and presents <a>HyperMap resources</a>. This includes browser-based clients,
-command-line tools, and programmatic API clients.
-
 A conforming <a>HyperMap user agent</a> MUST:
 
-1. Fetch resources and parse them according to [[#parsing]].
-2. Construct the node tree defined in [[#model]].
-3. Support event dispatch as defined in [[#events]].
-4. Execute scripts as defined in [[#scripts]], if the agent supports scripting.
+1. Fetch and parse resources as defined in [[#fetching]] and [[#parsing]].
+2. Construct the tree and implement the <a>Hypermap interface</a> as defined
+    in [[#model]], [[#events]] and [[#observation]].
+3. Run scripts as defined in [[#scripts]], if it supports scripting.
 
-<h3 id="browser-delivery">Browser-Based User Agents</h3>
-
-When a <a>HyperMap user agent</a> runs within a web browser, the
-<a>HyperMap resource</a> is embedded in an HTML document. The user agent
-script manages the lifecycle of the HyperMap node tree within the browsing
-context of that document.
-
-To deliver a <a>HyperMap resource</a> to a browser, a server responds with an
-HTML document that:
-
-1. Embeds the JSON representation of the resource in the document body.
-2. Includes a user agent script that parses the embedded JSON, constructs
-    the node tree, and calls {{Hypermap/start()}} to begin script execution.
-
-The root {{Hypermap}} node's {{Hypermap/document}} attribute MUST be set to the
-{{Document}} of the enclosing browsing context. This gives scripts access to
-same-origin platform APIs such as `localStorage` and other APIs scoped to
-the document's origin.
-
-<div class="note">
-The HTML document serves as a host for the HyperMap node tree, analogous to
-how an HTML page hosts a DOM tree. The specific mechanism for embedding the
-JSON — such as a <code>&lt;pre&gt;</code> element or an inline script — is
-left to the user agent implementation.
-</div>
-
-<div class="example" id="example-html-delivery">
-*This example is non-normative.*
-
-A minimal HTML document delivering a HyperMap resource:
-
-<pre highlight="html">
-&lt;!DOCTYPE html&gt;
-&lt;html&gt;
-  &lt;head&gt;
-    &lt;script type="module" src="/hypermap-shim.js"&gt;&lt;/script&gt;
-  &lt;/head&gt;
-  &lt;body&gt;
-    &lt;pre&gt;{"#": {"href": "/todos"}, "todos": []}&lt;/pre&gt;
-  &lt;/body&gt;
-&lt;/html&gt;
-</pre>
-</div>
-
-<h3 id="referrer">Referrer</h3>
-
-User agents MUST NOT send the `Referer` header field (spelled that way in
-[[RFC9110]]) on any request made while processing a <a>HyperMap resource</a>:
-navigation, <a lt="activate a control">control activation</a>, script loading, resource hints, and
-requests made by scripts. Where a user agent cannot stop scripts from sending
-it, it MUST at least make it the default, as a browser-based user agent does by
-setting the document's referrer policy to `no-referrer`. Servers SHOULD also
-send `Referrer-Policy: no-referrer` with HyperMap responses.
-
-<div class="note">
-A resource's URL can carry information, such as identifiers or capabilities,
-that the next server has no business seeing. Resources that want the next
-server to know where a request came from can say so explicitly, in the data
-they send.
-</div>
-
-<h3 id="navigation">Navigation</h3>
-
-When <a lt="activate a control">control activation</a> produces a new <a>HyperMap resource</a>, the
-<a>HyperMap user agent</a> replaces the current resource with the new one. The
-previous node tree is discarded and a new tree is constructed from the response.
-
-In browser-based user agents, navigation updates the browsing context's URL
-and browsing history using the mechanisms defined in [[!HTML]].
-
+A user agent running in a web page also implements the
+<a>user agent interface</a>. A native user agent, such as a command-line
+client, offers its own equivalent, and addresses nodes with the same
+<a>paths</a>.
 
 <h2 id="security">Security Considerations</h2>
 
-The security goal for HyperMap is that scripts operate with minimal authority
-by default. This section describes the desired security properties and the
-constraints on achieving them.
+<h3 id="no-ambient-authority">No Ambient Authority</h3>
 
-<h3 id="credential-model">Credential Model</h3>
+No request is authorized by anything a client carries implicitly: cookies,
+HTTP authentication a browser remembers, TLS client certificates presented
+automatically, or the client's network location (such as `localhost`, an
+intranet, or an IP allowlist). Servers MUST NOT grant authority on that basis:
+a request with no capability is public, including on private networks. User
+agents MUST NOT send cookies or `Referer`.
 
-This specification distinguishes between two classes of network request:
+Authority is explicit instead, and travels with the resource graph: a server
+grants the authority to activate a control by attaching a capability to it.
 
-: <dfn>User agent requests</dfn>
-:: Requests made by the <a>HyperMap user agent</a> itself — during
-    <a lt="activate a control">control activation</a>, <a>navigation</a>, and initial resource
-    loading. These represent the user's intent and SHOULD include ambient
-    credentials (cookies, session tokens) as normal, analogous to a browser
-    navigating to a URL when the user clicks a link.
+<h3 id="capabilities">Capabilities</h3>
 
-: <dfn>Script-initiated requests</dfn>
-:: Requests made by scripts via `fetch()`, {{WebSocket}}, {{EventSource}},
-    or similar APIs. These run autonomously and SHOULD NOT include ambient
-    credentials. Specifically, script-initiated requests SHOULD omit cookies
-    (`credentials: "omit"`) and any `Authorization` headers from the
-    browsing context. They never send `Referer`; see [[#referrer]].
+A control's `capability` member carries the authority to activate it. User
+agents take capabilities out of the tree when parsing, and hold them
+themselves:
 
-<div class="note">
-Enforcing this distinction requires script execution isolation — the user
-agent must be able to provide scripts with a restricted environment where
-network APIs do not carry ambient credentials. In a browser-based user agent
-running as a JavaScript shim, scripts share the same global scope and
-`fetch()` as the user agent itself, making this distinction unenforceable
-without additional isolation mechanisms such as Secure ECMAScript (SES)
-compartments. Implementations that achieve script isolation MUST enforce
-credential stripping; implementations without isolation SHOULD document this
-limitation.
-</div>
+* they are never part of a node's attributes, its <a>source</a> or
+    <a>view</a>, or any event, and never enter a script's realm;
+* a page acting as the user agent can read them, with
+    {{HypermapFrame/capabilityFor()}}, for example to reason about or narrow
+    the authority it holds;
+* a user agent presents a capability only when activating the control that
+    carried it. A default-profile capability is presented as
+    `Authorization: Biscuit` followed by the token.
 
-<h3 id="script-scope-isolation">Script Scope Isolation</h3>
+Issue: Profiles, binding capabilities to keys with HTTP Message Signatures,
+narrowing, handover and revocation are being designed in
+<a href="https://github.com/allpurposemachines/hypermap/issues/33">issue #33</a>.
+The `Biscuit` scheme name is provisional.
 
-As described in [[#script-environment]], each script's `hypermap` global
-references only the {{MapNode}} that declared it. When script isolation is
-enforced, implementations SHOULD additionally ensure:
+<h3 id="script-security">Scripts</h3>
 
-- A script cannot traverse above its declaring node via `parentNode` to
-    access other parts of the tree.
+The isolation in [[#script-isolation]] limits what a compromised or malicious
+script can do: it can read and change its own subtree, act within it through
+the user agent, and make requests without credentials to the origins it is
+allowed to reach. It cannot read the client's state, other scripts' state,
+or capabilities.
 
-- A script does not have direct access to the global `window` or `document`
-    objects. Access to the host {{Document}} is available through the root
-    {{Hypermap}} node's {{Hypermap/document}} attribute when explicitly
-    needed, but scripts scoped to subtrees should not implicitly receive it.
+Everything a realm sends to the user agent is untrusted, since a script can
+tamper with its own realm, including the channel the user agent gave it. User
+agents MUST check that each message concerns the sending realm's own
+instances, keep paths within their instances' subtrees, and validate every
+operation and value.
 
-<div class="note">
-The combination of scoped globals and credential stripping limits the blast
-radius of a compromised or malicious script. A script attached to a leaf
-node can only read and modify its own subtree, and cannot make authenticated
-requests on behalf of the user.
-</div>
+<h3 id="private-networks">Private Networks</h3>
+
+With `Access-Control-Allow-Origin: *`, any web page a person visits can read
+an unauthenticated resource on their private network. Private resources
+should require a capability, or not send the header, in which case browser
+user agents can't use them either. Browsers' protections for local network
+access are an additional layer, not the guarantee.
+
+<h3 id="process-isolation">Process Isolation</h3>
+
+Only some browsers run opaque-origin frames in their own process. Elsewhere, a
+user agent's keys are protected from scripts' JavaScript, but not from
+side-channel attacks across a shared process.
+
+Issue: Let a page load script realms from a separate site, which puts them in
+their own process in more browsers.
 
 <h3 id="open-security-questions">Open Questions</h3>
 
 *This section is non-normative.*
 
-The following security topics are recognized but not yet addressed by this
-specification:
-
-- **Resource transclusion**: A future `rel` attribute (e.g., `rel="embed"`)
-    may allow a node to transclude another <a>HyperMap resource</a> inline.
-    This raises questions about credential scope — should the transcluded
-    resource inherit the parent's credentials, use its own origin's
-    credentials, or have none?
-
-- **Cross-origin scripts**: The current specification does not define
-    restrictions on loading scripts from different origins than the resource
-    that declared them.
+- **Resource transclusion**: a transcluded resource gets a narrowed
+    capability or none, never inherited authority; how transclusion is
+    declared is open
+    (<a href="https://github.com/allpurposemachines/hypermap/issues/9">#9</a>).
+- **Scripts with their own authority**: how a script could be given a
+    narrowed capability for its own requests, such as a WebSocket stream for
+    its subtree.

@@ -8,6 +8,9 @@
 - **Polyfill benchmarks**: `cd polyfill && npm run bench`
 - **Sandbox bundle**: after changing anything the sandbox runtime imports, run `npm run build` in `polyfill/` (a test fails if `src/sandbox/bundle.js` is stale)
 
+## Spec
+- **Keep the spec in sync**: any change to behaviour or interfaces (polyfill, Mech, the format) updates `spec/index.bs` in the same piece of work, and rebuilds `spec/index.html` with `make` in `spec/` (it must build without warnings). Shortfalls go in `spec/errata.md`; differences between browser engines go in `polyfill/README.md`
+
 ## Version Control
 - **Use jj, not git**: The repo is a colocated Jujutsu repo (`.jj/` next to `.git/`). Use `jj` for all changes; `git` is fine for read-only commands (`git log`, `git diff`, `git blame`), but never `git commit`, `git checkout`, `git rebase`, `git stash` or `git reset`, which fight jj's view of the working copy
 - **Detached HEAD is normal**: In a colocated repo git always reports a detached HEAD; don't "fix" it
