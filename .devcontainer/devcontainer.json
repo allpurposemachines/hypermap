@@ -28,7 +28,10 @@
 		"source=hypermap-deno-cache,target=/home/vscode/.cache/deno,type=volume",
 		// Build output and node_modules: many small files, slow on the macOS bind mount.
 		"source=hypermap-mech-target,target=/workspaces/hypermap/mech_posix/target,type=volume",
-		"source=hypermap-www-node-modules,target=/workspaces/hypermap/www/node_modules,type=volume"
+		"source=hypermap-www-node-modules,target=/workspaces/hypermap/www/node_modules,type=volume",
+		"source=hypermap-polyfill-node-modules,target=/workspaces/hypermap/polyfill/node_modules,type=volume",
+		// Playwright's browsers (Chromium, Firefox, WebKit) for the polyfill's tests.
+		"source=hypermap-playwright-browsers,target=/home/vscode/.cache/ms-playwright,type=volume"
 	],
 	"containerEnv": {
 		"CLAUDE_CONFIG_DIR": "/home/vscode/.claude",

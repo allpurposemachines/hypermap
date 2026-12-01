@@ -1,0 +1,41 @@
+{
+	"name": "@hypermap/polyfill",
+	"version": "0.1.0",
+	"description": "The HyperMap user agent for web pages, shaped as a web platform API",
+	"type": "module",
+	"exports": {
+		".": "./src/index.js",
+		"./global": "./src/global.js"
+	},
+	"files": [
+		"src"
+	],
+	"scripts": {
+		"test": "vitest run",
+		"test:node": "vitest run --project node",
+		"test:browsers": "vitest run --project chromium --project firefox --project webkit",
+		"bench": "vitest bench --run --project node"
+	},
+	"keywords": [
+		"hypermap",
+		"hypermedia",
+		"rest",
+		"api",
+		"polyfill",
+		"user-agent"
+	],
+	"author": "daniel@auxilit.com",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/allpurposemachines/hypermap.git",
+		"directory": "polyfill"
+	},
+	"homepage": "https://www.hypermap.dev",
+	"devDependencies": {
+		"@vitest/browser-playwright": "5.1.2",
+		"fast-check": "4.11.0",
+		"playwright": "1.65.1",
+		"vitest": "5.1.2"
+	}
+}

@@ -82,4 +82,5 @@ RUN mkdir -p \
 	/home/${USERNAME}/.local/share/caddy \
 	/home/${USERNAME}/.cargo/registry \
 	/home/${USERNAME}/.cargo/git \
-	/home/${USERNAME}/.cache/deno
+	/home/${USERNAME}/.cache/deno \
+	/home/${USERNAME}/.cache/ms-playwright
