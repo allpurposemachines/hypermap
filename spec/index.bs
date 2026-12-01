@@ -810,7 +810,31 @@ was canceled if any of these dispatches canceled it.
 
 Inside a script, {{Hypermap/input()}} and {{Hypermap/use()}} are carried out
 by the user agent on its tree, with |target|'s <a>path</a> taken relative to
-the script's node, so a script can only act within its subtree.
+the script's node, so a script can only act within its subtree. A script's
+{{Hypermap/use()}} does not give scripts <a>use activation</a>, and if it would
+<a>activate</a> a control with an `href`, the user agent first checks the
+instance's use activation:
+
+* If the instance had use activation when it called {{Hypermap/use()}}, and
+    it hasn't been consumed since, or it has use activation now, consume it
+    and activate the control.
+* Otherwise, reject with a "{{NotAllowedError}}" {{DOMException}}, and don't
+    activate it.
+
+An <a>instance</a> has <dfn>use activation</dfn> for a while after a client's
+{{Hypermap/use()}} <a lt="fire a client event">fires</a> `use` at a node in
+its subtree: user agents SHOULD use 5 seconds, as long as they wait for a
+script to handle an event. It's consumed by one activation, and isn't given by
+{{Hypermap/input()}} or by scripts' own uses.
+
+<div class="note">
+So a script can only move the client while handling the client's own use of a
+control in its subtree: it can let the use go ahead, handle it itself, or
+cancel it and use another control instead, such as the one a form's input
+points to. It can't navigate on a timer, as soon as it starts, or in response
+to its own actions, which is the same rule browsers came to apply to pop-ups
+and to frames navigating the page that holds them.
+</div>
 
 <h3 id="parsing">Parsing</h3>
 
@@ -1095,7 +1119,9 @@ from anything holding authority:
 A browser-based user agent implements a realm as an `<iframe>` with
 `sandbox="allow-scripts"`, which gives it an opaque origin, connected to the
 user agent by a single {{MessagePort}}, and limits its requests with a
-Content Security Policy `connect-src` directive. When ShadowRealm is
+Content Security Policy `connect-src` directive. It loads the frame with no
+referrer and gives it the script's URL as its base URL, so the script can't
+learn the embedding page's URL, and relative URLs resolve as in a worker. When ShadowRealm is
 available, it can serve instead, inside such a frame. A native user agent
 uses a separate JavaScript context or isolate per script.
 </div>
@@ -1103,6 +1129,21 @@ uses a separate JavaScript context or isolate per script.
 A realm exposes the <a>Hypermap interface</a>, such as {{HypermapMap}} and
 {{HypermapMutationObserver}}, as globals, but not the
 <a>user agent interface</a>.
+
+Realms have no `location`, history or other way to navigate. A script's
+`import.meta.url` is its own URL, and each instance's {{Hypermap/url}} is the
+resource it's in.
+
+<div class="note">
+On the web, `location` belongs to the document a script shares a realm with.
+A HyperMap realm has no document: it is shared by every instance of a script,
+in any number of frames and resources, and each instance can see only its own
+subtree, so it shouldn't learn where that subtree is embedded. Moving the
+client is the client's choice, made by using a control it can see in the tree;
+a script can take part in that choice, with <a>use activation</a>, but not
+make it alone. That keeps every way to change state visible in the tree,
+which matters most for clients that aren't people.
+</div>
 
 Scripts have the APIs of their realm that involve no origin, such as timers,
 {{SubtleCrypto}}, `fetch()` and {{WebSocket}}. User agents will also
@@ -1400,9 +1441,11 @@ The `Biscuit` scheme name is provisional.
 
 The isolation in [[#script-isolation]] limits what a compromised or malicious
 script can do: it can read and change its own subtree, act within it through
-the user agent, and make requests without credentials to the origins it is
-allowed to reach. It cannot read the client's state, other scripts' state,
-or capabilities.
+the user agent, navigating only with <a>use activation</a>, and make requests
+without credentials to the origins it is allowed to reach. It cannot read the
+client's state, other scripts' state, or capabilities, and it cannot redirect
+a capability by changing its control's `href` or `method` (see
+[[#capabilities]]).
 
 Everything a realm sends to the user agent is untrusted, since a script can
 tamper with its own realm, including the channel the user agent gave it. User

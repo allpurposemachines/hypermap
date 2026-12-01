@@ -2,7 +2,7 @@
 // runs an instance for each in a realm per script URL, keeps their replicas
 // in sync, and relays client events and scripts' actions.
 
-import { setHooks } from './hypermap.js';
+import { setHooks, useForScript } from './hypermap.js';
 import { addTap } from './observer.js';
 import { parsePointer } from './pointer.js';
 import { HypermapList, HypermapMap } from './nodes.js';
@@ -55,6 +55,7 @@ export class ScriptHost {
 	#createRealm;
 	#onError;
 	#eventTimeout;
+	#activationTimeout;
 	#realms = new Map();
 	#instances = new Map();
 	#byNode = new Map();
@@ -65,12 +66,13 @@ export class ScriptHost {
 	#changes = null;
 	#destroyed = false;
 
-	constructor(hypermap, { createRealm, onError = () => {}, eventTimeout = 5000 }) {
+	constructor(hypermap, { createRealm, onError = () => {}, eventTimeout = 5000, activationTimeout = 5000 }) {
 		this.#hypermap = hypermap;
 		this.#createRealm = createRealm;
 		this.#onError = onError;
 		this.#eventTimeout = eventTimeout;
-		setHooks(hypermap, { relay: (node, kind, value) => this.#relay(node, kind, value) });
+		this.#activationTimeout = activationTimeout;
+		setHooks(hypermap, { relay: (node, kind, value, activation) => this.#relay(node, kind, value, activation) });
 		this.#untap = addTap(hypermap.root, (init) => this.#changed(init));
 	}
 
@@ -106,7 +108,7 @@ export class ScriptHost {
 	}
 
 	async #startInstance(node, url) {
-		const instance = { id: this.#nextId++, node, url, upstream: null, realm: null, stopped: false };
+		const instance = { id: this.#nextId++, node, url, upstream: null, realm: null, stopped: false, activation: null };
 		this.#instances.set(instance.id, instance);
 		if (!this.#byNode.has(node)) {
 			this.#byNode.set(node, new Map());
@@ -226,9 +228,10 @@ export class ScriptHost {
 			// Pointers (empty or starting with /), so they can't reach out.
 			parsePointer(path);
 			const target = `${instance.node.path}${path}`;
+			const granted = this.#activationOf(instance);
 			const result = action === 'input'
 				? await this.#hypermap.input(target, value)
-				: await this.#hypermap.use(target, data);
+				: await useForScript(this.#hypermap, target, data, () => this.#consumeActivation(instance, granted));
 			reply = { ok: true, value: result };
 		} catch (error) {
 			reply = { ok: false, error: describeError(error) };
@@ -237,14 +240,35 @@ export class ScriptHost {
 		realm.port.postMessage({ type: 'act-result', actId, ...reply });
 	}
 
+	// A script may navigate the frame only with activation: given by a
+	// client's use of a control in its subtree, lasting a while, and used up
+	// by one navigation. That's the activation it had when it asked, or a
+	// fresh one since.
+	#activationOf(instance) {
+		const activation = instance.activation;
+		return activation && activation.until > Date.now() ? activation : null;
+	}
+
+	#consumeActivation(instance, granted) {
+		const unused = granted && instance.activation === granted;
+		if (!unused && !this.#activationOf(instance)) {
+			throw new DOMException('A script can only navigate while handling a client\'s use', 'NotAllowedError');
+		}
+		instance.activation = null;
+	}
+
 	// Sends a client event to every script whose subtree holds the node, and
-	// resolves to whether any of them canceled it.
-	async #relay(node, kind, value) {
+	// resolves to whether any of them canceled it. A client's use gives them
+	// activation.
+	async #relay(node, kind, value, activation = false) {
 		const targets = [];
 		const tokens = [];
 		for (let current = node; current; current = current.parentNode) {
 			for (const instance of this.#byNode.get(current)?.values() ?? []) {
 				if (instance.upstream && !instance.stopped) {
+					if (activation) {
+						instance.activation = { until: Date.now() + this.#activationTimeout };
+					}
 					targets.push([instance, tokens.toReversed()]);
 				}
 			}

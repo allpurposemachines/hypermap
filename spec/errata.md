@@ -9,8 +9,12 @@ either update the other.
 
 - **Provided APIs:** scripts don't yet get the user agent's storage, locks or
   broadcast channel (#37). They have the APIs of an opaque sandbox.
-- **Sandbox URL:** sandboxes always use `srcdoc`; the option to load them from
+- **Sandbox URL:** sandboxes are always `data:` URLs; the option to load them from
   a separate site for process isolation outside Chrome isn't implemented (#38).
+- **`location` in realms:** a browser realm is a document, so it still has a
+  `location` (the sandbox's own `data:` URL) and `history`. They only reach
+  the sandbox: assigning to them breaks that script's realm, but can't
+  navigate the frame or the page.
 - **Capabilities:** only string (default-profile) capabilities are presented,
   as `Authorization: Biscuit <token>`; no binding, signing or narrowing (#33).
 - **Concurrent list edits:** replica sync converges but doesn't transform

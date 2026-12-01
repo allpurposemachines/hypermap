@@ -6,8 +6,13 @@ import { runtimeSource } from './bundle.js';
 // The runtime is inlined, so it can't end the script element early.
 const inlineRuntime = runtimeSource.replaceAll('</script', '<\\/script');
 
-const page = (origins) => `<!doctype html>
+const attribute = (value) => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
+
+// The sandbox is a data: URL, with no referrer, so it can't learn the
+// embedding page's URL, and its base URL is the script's, as in a worker.
+const page = (scriptURL, origins) => `<!doctype html>
 <meta charset="utf-8">
+<base href="${attribute(scriptURL)}">
 <meta http-equiv="Content-Security-Policy" content="connect-src ${origins.join(' ')}">
 <script type="module">${inlineRuntime}</script>`;
 
@@ -22,9 +27,11 @@ export const createIframeRealm = (scriptURL, origins, { container = globalThis.d
 		// of other frames.
 		iframe.setAttribute('sandbox', 'allow-scripts');
 		iframe.setAttribute('aria-hidden', 'true');
+		// No referrer either, so document.referrer doesn't give the page away.
+		iframe.setAttribute('referrerpolicy', 'no-referrer');
 		iframe.dataset.hypermapScript = scriptURL;
 		iframe.style.display = 'none';
-		iframe.srcdoc = page(origins);
+		iframe.src = `data:text/html;charset=utf-8,${encodeURIComponent(page(scriptURL, origins))}`;
 		iframe.addEventListener('load', () => {
 			const channel = new MessageChannel();
 			// An opaque origin can only be addressed with '*'. The message

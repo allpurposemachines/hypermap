@@ -75,6 +75,22 @@ describe('scripts in sandboxes', () => {
 		frame.close();
 	});
 
+	it('resolve relative URLs against the script\'s URL, not the embedding page', async () => {
+		const script = await scriptURL(`export const start = (hypermap) => {
+			hypermap.root.set('base', document.baseURI);
+			hypermap.root.set('referrer', document.referrer);
+			hypermap.root.set('location', String(location.href));
+			hypermap.root.set('request', new Request('sibling').url);
+		};`);
+		const frame = await openWith({ '#': { scripts: [script] } });
+		await until(() => frame.hypermap.node('/request'));
+		expect(frame.hypermap.node('/base').value).toBe(script);
+		expect(frame.hypermap.node('/referrer').value).toBe('');
+		expect(frame.hypermap.node('/location').value).toMatch(/^data:/);
+		expect(frame.hypermap.node('/request').value).toBe(new URL('sibling', script).href);
+		frame.close();
+	});
+
 	it('get a realm per script URL, shared by its instances but not with other scripts', async () => {
 		const writer = await scriptURL(`let count = 0;
 			export const start = (hypermap) => {
@@ -137,6 +153,35 @@ describe('scripts in sandboxes', () => {
 		await until(() => hypermap.node('/handled'));
 		await hypermap.use('/go');
 		expect(frame.hypermap.node('/submitted').value).toBe(true);
+		frame.close();
+	});
+
+	it('navigate only while handling a client\'s use, and can\'t redirect a capability', async () => {
+		const action = await define({ body: { submitted: true } });
+		const elsewhere = await define({ body: { elsewhere: true } });
+		const script = await scriptURL(`export const start = (hypermap) => {
+			hypermap.use('/secured').then(() => {}, (error) => hypermap.root.set('early', error.name));
+			hypermap.root.at('go').addEventListener('use', (event) => {
+				event.preventDefault();
+				hypermap.root.at('secured').setAttribute('href', hypermap.root.at('elsewhere').value);
+				hypermap.use('/secured');
+			});
+		};`);
+		const frame = await openWith({
+			'#': { scripts: [script] },
+			go: { '#': { control: true } },
+			secured: { '#': { href: action, method: 'POST', capability: 'secret' } },
+			elsewhere,
+		});
+		await until(() => frame.hypermap.node('/early'));
+		expect(frame.hypermap.node('/early').value).toBe('NotAllowedError');
+		const navigated = new Promise((resolve) => frame.addEventListener('navigate', resolve, { once: true }));
+		await frame.hypermap.use('/go');
+		await navigated;
+		expect(frame.hypermap.node('/elsewhere').value).toBe(true);
+		const [post] = (await requests(elsewhere)).filter((r) => r.method === 'POST');
+		expect(post.headers.authorization).toBeUndefined();
+		expect(await requests(action)).toEqual([]);
 		frame.close();
 	});
 

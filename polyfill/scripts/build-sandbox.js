@@ -1,6 +1,6 @@
 // Generates src/sandbox/bundle.js: the sandbox runtime and the modules it
 // needs, as one source string the user agent inlines into each sandbox's
-// srcdoc. Sandboxes have opaque origins, so they can't load the polyfill's
+// data: URL. Sandboxes have opaque origins, so they can't load the polyfill's
 // own files, and a string survives whatever bundler an embedder uses.
 //
 // Each module is wrapped in a function, so top-level names can't collide;

@@ -63,7 +63,7 @@ themselves differ:
 
 | | Chrome / Edge (desktop) | Firefox | Safari |
 |---|---|---|---|
-| **Script sandboxes in their own process** | Yes | No: `srcdoc` sandboxes share the page's process | No: no site isolation yet |
+| **Script sandboxes in their own process** | Yes | No: sandboxes share the page's process | No: no site isolation yet |
 | **`document.cookie` in a sandbox** | Throws `SecurityError` | Throws `SecurityError` | Returns `""` |
 | **Prompt before a public page reaches local or private addresses** | Yes (142+) | Yes (153+) | No |
 

@@ -13,7 +13,7 @@ const until = (check) => vi.waitFor(() => {
 	}
 }, { timeout: 2000, interval: 5 });
 
-const setup = (json, modules, { url = 'https://service.example/resource' } = {}) => {
+const setup = (json, modules, { url = 'https://service.example/resource', activationTimeout } = {}) => {
 	const hypermap = new Hypermap(HypermapNode.from(json));
 	setUrl(hypermap, url);
 	const activate = vi.fn(async () => {});
@@ -58,6 +58,7 @@ const setup = (json, modules, { url = 'https://service.example/resource' } = {})
 			};
 		},
 		onError: (error) => errors.push(error),
+		activationTimeout,
 	});
 	return { hypermap, host, realms, errors, activate };
 };
@@ -257,17 +258,103 @@ describe('client actions and scripts', () => {
 	it('lets scripts use controls and input values in their own subtree, through the user agent', async () => {
 		let scoped;
 		const { hypermap, host, activate } = setup(
-			{ outer: 1, a: { '#': { scripts: ['/s.js'] }, form: { '#': { href: '/f' }, q: '' } } },
+			{ outer: 1, a: { '#': { scripts: ['/s.js'] }, form: { '#': { href: '/f' }, q: '' }, tap: { '#': { control: true } } } },
 			{ [script('s')]: { start: (h) => { scoped = h; } } },
 		);
 		await host.start();
 		await expect(scoped.input('/form/q', 'x')).resolves.toBe(true);
 		expect(hypermap.node('/a/form/q').value).toBe('x');
+		await hypermap.use('/a/tap');
 		await scoped.use('/form', { q: 'y' });
 		expect(activate).toHaveBeenCalledWith(hypermap.node('/a/form'));
 		expect(hypermap.node('/a/form/q').value).toBe('y');
 		await expect(scoped.use('/missing')).rejects.toMatchObject({ name: 'NotFoundError' });
 		await expect(scoped.input('/form', 1)).rejects.toThrow(TypeError);
+	});
+});
+
+describe('navigation by scripts', () => {
+	// A script can only navigate the frame while it has activation: a
+	// client's use of a control in its subtree, which one navigating use
+	// consumes, and which expires.
+	const form = (modules, options) => setup(
+		{
+			'#': { scripts: ['/s.js'] },
+			go: { '#': { href: '/go' } },
+			other: { '#': { href: '/other', method: 'POST' } },
+			local: { '#': { control: true } },
+			v: 0,
+		},
+		modules,
+		options,
+	);
+
+	it('rejects a navigating use without activation, but allows other actions', async () => {
+		let scoped;
+		const { hypermap, host, activate } = form({ [script('s')]: { start: (h) => { scoped = h; } } });
+		await host.start();
+		await expect(scoped.use('/go')).rejects.toMatchObject({ name: 'NotAllowedError' });
+		expect(activate).not.toHaveBeenCalled();
+		await expect(scoped.use('/local')).resolves.toBeUndefined();
+		await expect(scoped.input('/v', 1)).resolves.toBe(true);
+		expect(hypermap.node('/v').value).toBe(1);
+	});
+
+	it('lets a script redirect a client\'s use to another control, once', async () => {
+		const results = [];
+		const { hypermap, host, activate } = form({ [script('s')]: { start: (h) => {
+			h.root.at('go').addEventListener('use', (event) => {
+				event.preventDefault();
+				h.use('/other').then(
+					() => h.use('/go').catch((error) => results.push(error.name)),
+					(error) => results.push(error.name),
+				);
+			});
+		} } });
+		await host.start();
+		await hypermap.use('/go');
+		await until(() => results.length === 1);
+		expect(activate).toHaveBeenCalledTimes(1);
+		expect(activate).toHaveBeenCalledWith(hypermap.node('/other'));
+		expect(results).toEqual(['NotAllowedError']);
+	});
+
+	it('keeps activation for a while after the client\'s use, then loses it', async () => {
+		let scoped;
+		const { hypermap, host, activate } = form(
+			{ [script('s')]: { start: (h) => { scoped = h; } } },
+			{ activationTimeout: 50 },
+		);
+		await host.start();
+		await hypermap.use('/local');
+		await scoped.use('/other');
+		expect(activate).toHaveBeenCalledWith(hypermap.node('/other'));
+		await hypermap.use('/local');
+		await new Promise((resolve) => setTimeout(resolve, 80));
+		await expect(scoped.use('/other')).rejects.toMatchObject({ name: 'NotAllowedError' });
+		expect(activate).toHaveBeenCalledTimes(1);
+	});
+
+	it('does not get activation from its own uses, or from input', async () => {
+		let scoped;
+		const { hypermap, host, activate } = form({ [script('s')]: { start: (h) => { scoped = h; } } });
+		await host.start();
+		await scoped.use('/local');
+		await hypermap.input('/v', 2);
+		await expect(scoped.use('/go')).rejects.toMatchObject({ name: 'NotAllowedError' });
+		expect(activate).not.toHaveBeenCalled();
+	});
+
+	it('does not get activation from a client\'s use outside its subtree', async () => {
+		let scoped;
+		const { hypermap, host, activate } = setup(
+			{ a: { '#': { scripts: ['/s.js'] }, go: { '#': { href: '/go' } } }, b: { '#': { control: true } } },
+			{ [script('s')]: { start: (h) => { scoped = h; } } },
+		);
+		await host.start();
+		await hypermap.use('/b');
+		await expect(scoped.use('/go')).rejects.toMatchObject({ name: 'NotAllowedError' });
+		expect(activate).not.toHaveBeenCalled();
 	});
 });
 

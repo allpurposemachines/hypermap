@@ -26,6 +26,7 @@ let setActivationOf;
 let markDiscarded;
 let setUrlOf;
 let setHooksOf;
+let useAs;
 
 export class Hypermap extends HypermapEventTarget {
 	#root;
@@ -59,6 +60,7 @@ export class Hypermap extends HypermapEventTarget {
 		setUrlOf = (hypermap, url) => {
 			hypermap.#url = url;
 		};
+		useAs = (hypermap, target, data, gate) => hypermap.#use(target, data, gate);
 		setHooksOf = (hypermap, { relay, actor }) => {
 			if (relay !== undefined) {
 				hypermap.#relay = relay;
@@ -139,6 +141,13 @@ export class Hypermap extends HypermapEventTarget {
 		if (this.#actor) {
 			return this.#actor.use(this.#pathOf(target), data);
 		}
+		return this.#use(target, data, null);
+	}
+
+	// gate is null for the client, whose use gives the scripts it reaches
+	// activation. For a script, it's called before navigating, and throws if
+	// the script may not.
+	async #use(target, data, gate) {
 		const control = this.#resolve(target);
 		if (!isControl(control)) {
 			throw new TypeError('use() needs a control');
@@ -147,19 +156,21 @@ export class Hypermap extends HypermapEventTarget {
 		for (const [node, value] of inputs) {
 			await this.input(node, value);
 		}
-		const proceed = await this.#dispatch(control, new HypermapUseEvent());
+		const proceed = await this.#dispatch(control, new HypermapUseEvent(), !gate);
 		if (proceed && control.hasAttribute('href') && this.#activate) {
+			gate?.();
 			await this.#activate(control);
 		}
 	}
 
 	// Dispatches here, then to scripts; resolves to whether nobody canceled.
-	async #dispatch(node, event) {
+	// activation says whether it gives the scripts it reaches activation.
+	async #dispatch(node, event, activation = false) {
 		const proceed = node.dispatchEvent(event);
 		if (!this.#relay) {
 			return proceed;
 		}
-		const canceled = await this.#relay(node, event.type, event.value ?? null);
+		const canceled = await this.#relay(node, event.type, event.value ?? null, activation);
 		return proceed && !canceled;
 	}
 
@@ -235,3 +246,5 @@ export const activation = (hypermap) => activationOf(hypermap);
 export const discard = (hypermap) => markDiscarded(hypermap);
 export const setUrl = (hypermap, url) => setUrlOf(hypermap, url);
 export const setHooks = (hypermap, hooks) => setHooksOf(hypermap, hooks);
+// A use on a script's behalf: gate throws if it may not navigate.
+export const useForScript = (hypermap, target, data, gate) => useAs(hypermap, target, data, gate);

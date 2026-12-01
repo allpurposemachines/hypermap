@@ -127,6 +127,21 @@ hypermap.root.at('quantity').addEventListener('beforeinput', (event) => {
 });
 ```
 
+Scripts can act too, with `hypermap.input()` and `hypermap.use()`, but only
+the client decides to go somewhere. A script's `use()` of a control with an
+`href` works only while it's handling the client's use of a control in its
+subtree, once, and for a few seconds; otherwise it rejects with
+`NotAllowedError`. So a script can send a form to a different control:
+
+```javascript
+hypermap.root.at('search').addEventListener('use', (event) => {
+  if (hypermap.node('/search/advanced').value) {
+    event.preventDefault();
+    hypermap.use('/advancedSearch');
+  }
+});
+```
+
 Changes made by scripts don't fire events. To see every change, whoever made
 it, use a `HypermapMutationObserver`, as pages do:
 
@@ -151,7 +166,10 @@ Scripts run in a sandbox:
 - Network requests carry no credentials, `Origin: null` and no `Referer`, and
   can only go to the resource's origin and the script's own. Serve scripts and
   anything they fetch with `Access-Control-Allow-Origin: *`.
-- Capabilities never reach scripts.
+- Capabilities never reach scripts, and changing a control's `href` or
+  `method` means its capability isn't sent.
+- There's no `location`: `import.meta.url` is the script's own URL, and
+  `hypermap.url` is the resource's.
 - Each instance works on its own copy of its subtree, which it reads and
   writes synchronously. The user agent keeps the copies in sync.
 
