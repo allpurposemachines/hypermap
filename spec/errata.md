@@ -8,18 +8,18 @@ either update the other.
 ## Implementation gaps
 
 - **Provided APIs:** scripts don't yet get the user agent's storage, locks or
-  broadcast channel (#36). They have the APIs of an opaque sandbox.
+  broadcast channel (#37). They have the APIs of an opaque sandbox.
 - **Sandbox URL:** sandboxes always use `srcdoc`; the option to load them from
-  a separate site for process isolation outside Chrome isn't implemented.
+  a separate site for process isolation outside Chrome isn't implemented (#38).
 - **Capabilities:** only string (default-profile) capabilities are presented,
   as `Authorization: Biscuit <token>`; no binding, signing or narrowing (#33).
 - **Concurrent list edits:** replica sync converges but doesn't transform
   indices, so a script's concurrent insert can land at a different place than
-  intended.
+  intended (#39).
 - **Attributes of list items:** lists and values inside lists can be given
   attributes in the model, but no serialisation can carry them, so they're
-  lost by `toSource()`.
+  lost by `toSource()` (#40).
 - **Navigation relation types:** no commands for following `next`, `prev`,
-  `up`, `collection` or `item` yet, which the spec allows.
+  `up`, `collection` or `item` yet, which the spec allows (#40).
 - **Transient observers:** mutation observers don't follow nodes after they're
-  removed from an observed subtree, as the DOM's do until the next delivery.
+  removed from an observed subtree, as the DOM's do until the next delivery (#40).
