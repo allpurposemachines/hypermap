@@ -1199,7 +1199,8 @@ interface HypermapFrame : EventTarget {
   served with.</dd>
 
   <dt><code><var>frame</var>.capabilityFor(<var>target</var>)</code></dt>
-  <dd>The capability the user agent holds for a control, or null. See
+  <dd>The capability the user agent would present when activating a control,
+  or null, including once the control's `href` or `method` has changed. See
   [[#capabilities]].</dd>
 
   <dt><code><var>frame</var>.navigate(<var>url</var>)</code></dt>
@@ -1290,8 +1291,9 @@ To <dfn>activate</dfn> a <a>control</a> |control|:
     string, and an object or array as its JSON text.
 5. Otherwise, make the body |data| serialized as JSON, with
     `Content-Type: application/json`.
-6. If the user agent holds a capability for |control|, present it (see
-    [[#capabilities]]).
+6. If the user agent holds a capability for |control|, and |url| and
+    |method| are those |control| had when the resource was parsed, present
+    it (see [[#capabilities]]).
 7. <a>Load</a> the request, adding the result to the frame's history.
 
 <div class="note">
@@ -1382,8 +1384,12 @@ themselves:
     {{HypermapFrame/capabilityFor()}}, for example to reason about or narrow
     the authority it holds;
 * a user agent presents a capability only when activating the control that
-    carried it. A default-profile capability is presented as
-    `Authorization: Biscuit` followed by the token.
+    carried it, and only while that control's `href`, resolved against the
+    resource's <a>base URL</a>, and `method` are those it had when the
+    resource was parsed. A client or script that changes either gets a
+    request without the capability, so a capability can't be redirected to
+    another URL or used for another method. A default-profile capability is
+    presented as `Authorization: Biscuit` followed by the token.
 
 Issue: Profiles, binding capabilities to keys with HTTP Message Signatures,
 narrowing, handover and revocation are being designed in

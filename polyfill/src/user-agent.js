@@ -51,6 +51,16 @@ const formData = (control) => {
 	return data;
 };
 
+const methodOf = (control) => control.getAttribute('method') ?? 'GET';
+
+const requestTarget = (control, base) => {
+	try {
+		return new URL(control.getAttribute('href'), base).href;
+	} catch {
+		return null;
+	}
+};
+
 const queryValue = (value) => {
 	if (value === null) {
 		return '';
@@ -127,7 +137,18 @@ export class HypermapFrame extends EventTarget {
 
 	capabilityFor(target) {
 		const node = this.#hypermap?.node(target);
-		return (node && this.#capabilities.get(node)) ?? null;
+		return node ? this.#capabilityOf(this.#hypermap, node) : null;
+	}
+
+	// A capability applies only to the request it was issued for: the URL and
+	// method its control had when the resource was parsed. Once either
+	// changes, whether by the client or a script, it isn't presented.
+	#capabilityOf(hypermap, control) {
+		const held = this.#capabilities.get(control);
+		if (!held || held.url !== requestTarget(control, hypermap.url) || held.method !== methodOf(control)) {
+			return null;
+		}
+		return held.capability;
 	}
 
 	async navigate(url) {
@@ -216,7 +237,7 @@ export class HypermapFrame extends EventTarget {
 				? readCapability(raw.capability)
 				: null;
 			if (capability) {
-				capabilities.set(node, capability);
+				capabilities.set(node, { capability, url: requestTarget(node, response.url), method: methodOf(node) });
 			}
 		});
 
@@ -313,7 +334,7 @@ export class HypermapFrame extends EventTarget {
 			throw invalidState('This Hypermap has been replaced by navigation');
 		}
 		const url = new URL(control.getAttribute('href'), hypermap.url);
-		const method = control.getAttribute('method') ?? 'GET';
+		const method = methodOf(control);
 		const data = formData(control);
 		const headers = {};
 		let body;
@@ -325,7 +346,7 @@ export class HypermapFrame extends EventTarget {
 			body = JSON.stringify(data);
 			headers['Content-Type'] = 'application/json';
 		}
-		const capability = this.#capabilities.get(control);
+		const capability = this.#capabilityOf(hypermap, control);
 		if (typeof capability === 'string') {
 			headers.Authorization = `Biscuit ${capability}`;
 		}

@@ -253,6 +253,27 @@ describe('capabilities', () => {
 		const posts = (await requests(action)).filter((r) => r.method === 'POST');
 		expect(posts.map((r) => r.headers.authorization)).toEqual(['Biscuit abc', undefined]);
 	});
+
+	it('only apply to the URL and method the control carried them with', async () => {
+		const action = await define({ body: {} });
+		const elsewhere = await define({ body: {} });
+		const { frame } = await open({
+			body: {
+				moved: { '#': { href: action, method: 'POST', capability: 'abc' } },
+				method: { '#': { href: action, method: 'POST', capability: 'def' } },
+			},
+		});
+		const moved = frame.hypermap.node('/moved');
+		moved.setAttribute('href', elsewhere);
+		expect(frame.capabilityFor('/moved')).toBe(null);
+		await frame.hypermap.use('/moved');
+		expect((await requests(elsewhere)).find((r) => r.method === 'POST').headers.authorization).toBeUndefined();
+		await frame.back();
+		frame.hypermap.node('/method').setAttribute('method', 'PUT');
+		expect(frame.capabilityFor('/method')).toBe(null);
+		await frame.hypermap.use('/method');
+		expect((await requests(action)).find((r) => r.method === 'PUT').headers.authorization).toBeUndefined();
+	});
 });
 
 describe('closing', () => {
