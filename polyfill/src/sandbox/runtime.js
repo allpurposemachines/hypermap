@@ -163,3 +163,12 @@ export class SandboxRuntime {
 		}
 	}
 }
+
+// A host's entry point: installs the Hypermap interface in the realm's
+// global object and serves the user agent on port. port needs postMessage()
+// and onmessage, carrying JSON-compatible messages; importModule(url) loads
+// a script's module. Nothing here is specific to a host.
+export const connect = (port, { importModule, global = globalThis }) => {
+	installGlobals(global);
+	return new SandboxRuntime(port, { importModule });
+};

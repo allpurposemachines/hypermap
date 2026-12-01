@@ -10,6 +10,7 @@
 
 ## Spec
 - **Keep the spec in sync**: any change to behaviour or interfaces (polyfill, Mech, the format) updates `spec/index.bs` in the same piece of work, and rebuilds `spec/index.html` with `make` in `spec/` (it must build without warnings). Shortfalls go in `spec/errata.md`; differences between browser engines go in `polyfill/README.md`
+- **Realm protocol**: `spec/realm-protocol.md` defines the messages between a user agent and its script realms, shared by the polyfill and Mech; the realm side is always the sandbox bundle, evaluated by each host and started with `connect(port, { importModule })`
 
 ## Version Control
 - **Use jj, not git**: The repo is a colocated Jujutsu repo (`.jj/` next to `.git/`). Use `jj` for all changes; `git` is fine for read-only commands (`git log`, `git diff`, `git blame`), but never `git commit`, `git checkout`, `git rebase`, `git stash` or `git reset`, which fight jj's view of the working copy

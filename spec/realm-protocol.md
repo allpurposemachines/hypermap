@@ -1,0 +1,148 @@
+# Realm protocol
+
+How a user agent talks to its script realms. The spec defines what scripts
+see ([Scripts](index.bs)); this document defines the wire between the two
+sides, which every implementation shares:
+
+- the browser user agent (`polyfill/`), whose realms are sandboxed iframes;
+- Mech, whose realms are V8 isolates now and JavaScriptCore contexts on Apple
+  platforms later (#43);
+- test hosts, such as the WPT adapter (#42).
+
+The realm side is always the same JavaScript, the sandbox bundle
+(`polyfill/src/sandbox/bundle.js`). Hosts differ only in how they create a
+realm and carry messages. A change to this protocol updates this document and
+both user agents in the same piece of work.
+
+## Realms and hosts
+
+A realm runs one script URL, with an instance of the script for every node
+that declares it. A host creates a realm with:
+
+- **an opaque origin:** no cookies, storage or credentials of the client's;
+- **a network allowlist:** the origins of the resource and of the script.
+  Requests elsewhere fail as network errors (a `TypeError` from `fetch()`).
+  Requests carry no credentials, `Origin: null` and no `Referer`. Module
+  imports are not limited;
+- **the script's URL as its base URL,** so relative URLs resolve as in a
+  worker;
+- **no `location`, history or navigation,** and nothing that reveals the
+  client's URL or state. A browser realm is a document and still has a
+  `location`, but it's the sandbox's own `data:` URL (see
+  [errata](errata.md));
+- **a port:** an object with `postMessage(message)` and an `onmessage`
+  property, which is called with `{ data: message }`. It's the realm's only
+  channel to the user agent.
+
+The host then evaluates the bundle, `realmSource`, which is the source of one
+expression that evaluates to a frozen `{ connect }`. It calls
+`connect(port, { importModule })` once. `importModule(url)` returns a promise
+for the module namespace of the script at `url`; `connect` installs the
+Hypermap interface as globals and serves the user agent on `port`.
+
+The browser's bootstrap, in `polyfill/src/sandbox/frame.js`, waits for a
+`hypermap:connect` message from its parent carrying a `MessagePort`, and passes
+`(url) => import(url)` as `importModule`.
+
+## Messages
+
+Messages are JSON values: objects with a `type`. Hosts may carry them as JSON
+text, so nothing in them may depend on structured clone. `undefined` members
+are the same as absent ones. The port is FIFO in both directions, and replica
+sync depends on that.
+
+Instance `id`s are chosen by the user agent, unique within a realm. Paths
+in events are arrays of tokens: strings for map keys, integers for list
+indices. Paths in actions are JSON Pointers, relative to the instance's node.
+
+Errors are `{ name, message }`. The realm turns `TypeError`, `RangeError` and
+`SyntaxError` back into those classes, and any other name into a
+`DOMException` with that name.
+
+### From the user agent
+
+| `type` | Members | Meaning |
+|---|---|---|
+| `load` | `url` | Import the script. Sent once, first. |
+| `start` | `id`, `snapshot`, `url` | Start an instance on a replica made from `snapshot`. `url` is the resource's URL, which becomes its `Hypermap`'s `url`. |
+| `sync` | `id`, `items` | Replica sync items for an instance (see below). |
+| `event` | `id`, `eventId`, `path`, `kind`, `value` | A client event at `path` in the instance's replica. `kind` is `use`, `beforeinput` or `input`; `value` is the input's value, or null. |
+| `act-result` | `actId`, `ok`, `value` or `error` | The outcome of an `act`. |
+| `stop` | `id` | Stop an instance: its replica is closed and its `signal` aborts. |
+
+### From the realm
+
+| `type` | Members | Meaning |
+|---|---|---|
+| `loaded` | `error`? | The script was imported and exports a `start` function, or it failed. |
+| `started` | `id` | `start()` has been called. Errors it throws or rejects with are reported separately. |
+| `ops` | `id`, `ops` | Operations from the instance's replica, in order. |
+| `act` | `id`, `actId`, `action`, `path`, `value` or `data` | The script called `input()` (`action: 'input'`, with `value`) or `use()` (`action: 'use'`, with `data`). |
+| `event-result` | `eventId`, `canceled` | Whether the script canceled the event. |
+| `error` | `id`, `error` | An uncaught error from an instance. |
+| `stopped` | `id` | The instance's abort handlers have run. |
+
+A realm flushes its pending operations before each `act`, so the user agent
+applies the script's earlier writes first. The user agent flushes its pending
+sync items before each `event` and `act-result`, for the same reason.
+
+## Node encoding
+
+A snapshot, and a node in an operation, is `[kind, attributes, contents]`:
+
+- `kind` is 0 for a map, 1 for a list and 2 for a value;
+- `attributes` is the node's attributes object, or null if it has none. It can
+  hold attributes of lists and values, which JSON resources can't;
+- `contents` is a map's `[key, node]` pairs in order, a list's nodes, or a
+  value's JSON primitive.
+
+## Replica sync
+
+The user agent's tree is the authority. Each instance has a replica of its
+subtree, which the script reads and writes synchronously. Both sides describe
+changes as operations, with paths taken at the moment of the change:
+
+| `t` | Members | Change |
+|---|---|---|
+| `value` | `p`, `v` | Set the value at `p`. |
+| `attr` | `p`, `name`, `v` or `remove: true` | Set or remove an attribute. |
+| `set` | `p`, `k`, `n` | Set map key `k` to node `n`. |
+| `delete` | `p`, `k` | Delete map key `k`. |
+| `insert` | `p`, `i`, `n` | Insert node `n` at list index `i`. |
+| `replace` | `p`, `i`, `n` | Replace the list item at `i`. |
+| `remove` | `p`, `i` | Remove the list item at `i`. |
+| `move` | `from: { p, k }`, `to: { p, k }`, `mode` | Move a node, keeping its identity; `mode` is `set`, `insert` or `replace`, and `to.p` is taken after the removal. |
+
+The realm sends its operations in `ops`. The user agent applies each one and
+answers it, in order, with a sync item: `{ t: 'ack' }` if it applied, or
+`{ t: 'nack' }` if it didn't (the path no longer resolves, the type doesn't
+match, the attribute can't be set, and so on). It sends its own changes as
+`{ t: 'op', op }`.
+
+A replica applies its script's operations at once and keeps them pending until
+they're answered. When an `op` arrives, it undoes its pending operations,
+applies the remote one, and redoes them. Pending operations that no longer
+apply are dropped, and will be nacked. Since the port is FIFO, both sides then
+apply the same operations in the same order. List indices aren't transformed
+yet, so a concurrent insert can land in a different place than intended (#39).
+
+## Trust
+
+Everything from a realm is untrusted: a script can patch its realm's port and
+send anything. A user agent:
+
+- ignores anything that isn't an object with a known `type`;
+- accepts `ops`, `act` and `started` only for its instances in that realm,
+  and `event-result` only for events it sent to that realm;
+- validates every operation, node encoding, path and value, and applies an
+  operation only within the instance's subtree;
+- resolves action paths only within the instance's subtree;
+- gives a script's `use` of a control with an `href` only with use
+  activation (see the spec), rejecting it with `NotAllowedError` otherwise;
+- presents a capability only when the control's `href` and `method` are those
+  it was issued with;
+- never sends capabilities, keys or the client's state into a realm.
+
+A user agent also waits a bounded time (5 seconds) for an `event-result`,
+treating silence as not canceled, and a bounded time for `stopped` before
+destroying the realm.

@@ -1,10 +1,10 @@
 // Creates a script realm: an opaque-origin sandboxed iframe running the
 // sandbox runtime, connected to the user agent by one MessagePort (#32).
 
-import { runtimeSource } from './bundle.js';
+import { realmSource } from './bundle.js';
 
 // The runtime is inlined, so it can't end the script element early.
-const inlineRuntime = runtimeSource.replaceAll('</script', '<\\/script');
+const inlineRuntime = realmSource.replaceAll('</script', '<\\/script');
 
 const attribute = (value) => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
 
@@ -14,7 +14,17 @@ const page = (scriptURL, origins) => `<!doctype html>
 <meta charset="utf-8">
 <base href="${attribute(scriptURL)}">
 <meta http-equiv="Content-Security-Policy" content="connect-src ${origins.join(' ')}">
-<script type="module">${inlineRuntime}</script>`;
+<script type="module">
+const { connect: connectRealm } = ${inlineRuntime};
+// Waits for the user agent's port, from the parent only, once.
+addEventListener('message', function listen(event) {
+	if (event.source !== parent || event.data?.type !== 'hypermap:connect' || !event.ports[0]) {
+		return;
+	}
+	removeEventListener('message', listen);
+	connectRealm(event.ports[0], { importModule: (url) => import(url) });
+});
+</script>`;
 
 export const createIframeRealm = (scriptURL, origins, { container = globalThis.document?.body } = {}) =>
 	new Promise((resolve, reject) => {

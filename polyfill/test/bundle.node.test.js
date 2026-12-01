@@ -1,10 +1,12 @@
-// The generated sandbox bundle must be current, and must actually work.
+// The generated sandbox bundle must be current, and must work in any host:
+// it's one expression that gives connect(), with no browser bootstrap.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { buildSandbox } from '../scripts/build-sandbox.js';
 import { HypermapNode } from '../src/index.js';
-import { runtimeSource } from '../src/sandbox/bundle.js';
+import { realmSource } from '../src/sandbox/bundle.js';
 import { Upstream } from '../src/sync.js';
+import { jsonPort } from './ports.js';
 
 const until = async (check) => {
 	for (let i = 0; i < 200; i++) {
@@ -22,25 +24,20 @@ describe('the sandbox bundle', () => {
 		expect(current).toBe(buildSandbox());
 	});
 
-	it('runs a script when evaluated on its own', async () => {
-		const parent = {};
-		const listeners = [];
-		const sandboxGlobals = {
-			parent,
-			addEventListener: (type, listener) => listeners.push(listener),
-			removeEventListener: () => {},
-			// import() isn't available to code made with new Function in Node.
-			importModule: (url) => import(/* @vite-ignore */ url),
-		};
-		// Evaluate the bundle with only the globals a sandbox page gives it.
-		const source = runtimeSource.replace('import(url)', 'importModule(url)');
-		expect(source).not.toBe(runtimeSource);
-		const run = new Function(...Object.keys(sandboxGlobals), source);
-		run(...Object.values(sandboxGlobals));
+	it('is an expression giving connect(), which touches no globals but the Hypermap interface', () => {
+		const global = {};
+		const realm = new Function('globalThis', `return ${realmSource};`)(global);
+		expect(Object.keys(realm)).toEqual(['connect']);
+		expect(Object.isFrozen(realm)).toBe(true);
+		expect(Object.keys(global)).toEqual([]);
+	});
 
+	it('runs a script over a port that only carries JSON', async () => {
+		const realm = new Function(`return ${realmSource};`)();
 		const { port1, port2 } = new MessageChannel();
-		listeners[0]({ source: {}, data: { type: 'hypermap:connect' }, ports: [port2] });
-		listeners[0]({ source: parent, data: { type: 'hypermap:connect' }, ports: [port2] });
+		const global = {};
+		realm.connect(jsonPort(port2), { importModule: (url) => import(/* @vite-ignore */ url), global });
+		expect(typeof global.HypermapMap).toBe('function');
 
 		const messages = [];
 		port1.onmessage = (event) => messages.push(event.data);

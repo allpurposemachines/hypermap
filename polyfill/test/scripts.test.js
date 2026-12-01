@@ -6,6 +6,7 @@ import { Hypermap, HypermapMutationObserver, HypermapNode } from '../src/index.j
 import { setActivation, setUrl } from '../src/hypermap.js';
 import { ScriptHost } from '../src/scripts.js';
 import { SandboxRuntime } from '../src/sandbox/runtime.js';
+import { jsonPort } from './ports.js';
 
 const until = (check) => vi.waitFor(() => {
 	if (!check()) {
@@ -23,7 +24,7 @@ const setup = (json, modules, { url = 'https://service.example/resource', activa
 	const host = new ScriptHost(hypermap, {
 		createRealm: async (scriptURL, origins) => {
 			const { port1, port2 } = new MessageChannel();
-			const runtime = new SandboxRuntime(port2, { importModule: async (u) => {
+			const runtime = new SandboxRuntime(jsonPort(port2), { importModule: async (u) => {
 				if (!(u in modules)) {
 					throw new TypeError(`Failed to fetch ${u}`);
 				}
@@ -49,7 +50,7 @@ const setup = (json, modules, { url = 'https://service.example/resource', activa
 			};
 			realms.push(realm);
 			return {
-				port: port1,
+				port: jsonPort(port1),
 				destroy: () => {
 					realm.destroyed = true;
 					port1.close();
