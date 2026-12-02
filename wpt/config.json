@@ -1,0 +1,7 @@
+{
+	"browser_host": "localhost",
+	"alternate_hosts": {},
+	"check_subdomains": false,
+	"ports": { "http": [8000, 8001], "https": [8443, 8444], "ws": [8002], "wss": [8003] },
+	"ssl": { "type": "openssl", "openssl": { "base_path": "_certs" } }
+}

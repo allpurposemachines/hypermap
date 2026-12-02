@@ -8,6 +8,7 @@
 - **Polyfill benchmarks**: `cd polyfill && npm run bench`
 - **Sandbox bundle**: after changing anything the sandbox runtime imports, run `npm run build` in `polyfill/` (a test fails if `src/sandbox/bundle.js` is stale); Mech builds the same bundle in, so rebuild Mech after it changes
 - **Mech**: `cd mech && cargo test` (the conformance suite, V8 realms, hostile realms, and the binary end to end); `cargo build --release` for the `mech` binary. Crates must be at least two weeks old: pin newer ones with `cargo update -p <crate> --precise <version>`
+- **Web platform tests**: `wpt/run.sh` runs WPT in Mech's realms (`wpt/run.sh chromium` and so on for the polyfill), and fails on any change from `wpt/expectations/`; `--update` accepts the new results. After changing what realms provide, run it and commit the expectations. See `wpt/README.md`
 
 ## Spec
 - **Keep the spec in sync**: any change to behaviour or interfaces (polyfill, Mech, the format) updates `spec/index.bs` in the same piece of work, and rebuilds `spec/index.html` with `make` in `spec/` (it must build without warnings). Shortfalls go in `spec/errata.md`; differences between browser engines go in `polyfill/README.md`
@@ -30,9 +31,10 @@
 
 ## Architecture
 - **polyfill/**: `@hypermap/polyfill`, the browser user agent, shaped as a web platform API (`navigator.hypermap`, `HypermapFrame`, `Hypermap`, nodes, observers). Scripts run in opaque-origin sandboxed iframes, one realm per script URL, on replicas synced with the user agent's tree. Design: issue #36
-- **mech/**: Mech, the native user agent: one `mech` binary (client and daemon). `mech_core` is the user agent with no JavaScript engine (tree, resources, frames, the user agent's side of realms, behind a realm host trait); `mech_realm_v8` runs realms as V8 isolates via `deno_core`, `deno_web`, `deno_fetch` and `deno_crypto`, with the WinterTC Minimum Common Web API; `cli` is the binary. Design: issues #30 and #43
+- **mech/**: Mech, the native user agent: one `mech` binary (client and daemon). `mech_core` is the user agent with no JavaScript engine (tree, resources, frames, the user agent's side of realms, behind a realm host trait); `mech_realm_v8` runs realms as V8 isolates via `deno_core`, `deno_web`, `deno_fetch`, `deno_crypto` and `deno_websocket`, with the WinterTC Minimum Common Web API; `cli` is the binary. Design: issues #30 and #43
 - **example_server/**: Example HyperMap services: Hono on Cloudflare Workers, with a Durable Object per todo list
 - **explorer/**: Simple HTML explorer UI
+- **wpt/**: Runs web-platform-tests inside script realms, for every realm host, with per-host expectations (issue #42)
 - **conformance/**: Language-neutral JSON test cases (pointers, parsing, sync operations, activation requests) that the polyfill and Mech both run; change the cases first when changing that behaviour
 
 ## Code Style

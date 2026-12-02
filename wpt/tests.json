@@ -1,0 +1,28 @@
+{
+	"description": "The web-platform-tests that script realms run, by bucket (see issue #42). Each path is a directory or file in WPT; the runners take every .any.js file under it that runs in workers. P0 is the WinterTC Minimum Common Web API (ECMA-429) and the provided APIs; P1 is the worker-exposed APIs realms should get next.",
+	"buckets": {
+		"url": { "priority": "P0", "paths": ["url"] },
+		"urlpattern": { "priority": "P0", "paths": ["urlpattern"] },
+		"encoding": { "priority": "P0", "paths": ["encoding"] },
+		"streams": { "priority": "P0", "paths": ["streams"] },
+		"compression": { "priority": "P0", "paths": ["compression"] },
+		"fetch": { "priority": "P0", "paths": ["fetch/api"] },
+		"webcrypto": { "priority": "P0", "paths": ["WebCryptoAPI"] },
+		"file": { "priority": "P0", "paths": ["FileAPI"] },
+		"events": { "priority": "P0", "paths": ["dom/events"] },
+		"abort": { "priority": "P0", "paths": ["dom/abort"] },
+		"timers": { "priority": "P0", "paths": ["html/webappapis/timers"] },
+		"base64": { "priority": "P0", "paths": ["html/webappapis/atob"] },
+		"structured-clone": { "priority": "P0", "paths": ["html/webappapis/structured-clone"] },
+		"microtasks": { "priority": "P0", "paths": ["html/webappapis/microtask-queuing"] },
+		"errors": { "priority": "P0", "paths": ["html/webappapis/scripting"] },
+		"messaging": { "priority": "P0", "paths": ["webmessaging/message-channels"] },
+		"broadcast-channel": { "priority": "P0", "paths": ["webmessaging/broadcastchannel"] },
+		"web-locks": { "priority": "P0", "paths": ["web-locks"] },
+		"console": { "priority": "P0", "paths": ["console"] },
+		"hr-time": { "priority": "P0", "paths": ["hr-time", "user-timing", "performance-timeline"] },
+		"wasm": { "priority": "P0", "paths": ["wasm/jsapi"] },
+		"websockets": { "priority": "P1", "paths": ["websockets"] },
+		"eventsource": { "priority": "P1", "paths": ["eventsource"] }
+	}
+}
