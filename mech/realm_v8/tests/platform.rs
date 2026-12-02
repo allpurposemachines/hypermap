@@ -51,6 +51,18 @@ fn the_platform_apis_work() {
 				await check('badBase64', () => thrown(() => atob('a')));
 				await check('badUsages', () => thrown(() => crypto.subtle.generateKey({ name: 'AES-CBC', length: 128 }, true, ['sign'])));
 				await check('reader', () => new Promise((resolve) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.readAsText(new Blob(['read'])); }));
+				await check('mlkem', async () => {
+					const { publicKey, privateKey } = await crypto.subtle.generateKey({ name: 'ML-KEM-768' }, false, ['encapsulateBits', 'decapsulateBits']);
+					const { sharedKey, ciphertext } = await crypto.subtle.encapsulateBits({ name: 'ML-KEM-768' }, publicKey);
+					const decapsulated = await crypto.subtle.decapsulateBits({ name: 'ML-KEM-768' }, privateKey, ciphertext);
+					return sharedKey.byteLength === 32 && new Uint8Array(sharedKey).every((byte, i) => byte === new Uint8Array(decapsulated)[i]);
+				});
+				await check('mldsa', async () => {
+					const { publicKey, privateKey } = await crypto.subtle.generateKey({ name: 'ML-DSA-65' }, false, ['sign', 'verify']);
+					const data = new TextEncoder().encode('signed');
+					const signature = await crypto.subtle.sign({ name: 'ML-DSA-65' }, privateKey, data);
+					return crypto.subtle.verify({ name: 'ML-DSA-65' }, publicKey, signature, data);
+				});
 				h.root.set('results', results);
 			};"#,
 		);
@@ -74,6 +86,8 @@ fn the_platform_apis_work() {
 				"badBase64": [true, "InvalidCharacterError"],
 				"badUsages": [true, "SyntaxError"],
 				"reader": "read",
+				"mlkem": true,
+				"mldsa": true,
 			})
 		);
 	});

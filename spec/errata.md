@@ -17,6 +17,12 @@ says otherwise, it applies to both.
   URL, but every engine reveals its origin through `location.ancestorOrigins`
   (see the polyfill's README). The page's requests to the service carry it
   anyway, in their `Origin` header.
+- **Post-quantum WebCrypto (polyfill):** realms have the browser's own
+  `crypto.subtle`. Chromium has ML-KEM and ML-DSA (WPT passes them in the
+  polyfill's realms); Firefox and WebKit haven't been checked yet, and where
+  a browser lacks them, so do its realms. The hybrid ML-KEM-768 with X25519
+  or P-256 isn't in Chromium or Mech (`deno_crypto`) yet; the spec doesn't
+  require it.
 - **Local network access (polyfill):** the polyfill relies on the browser to
   keep realms from reaching more private networks than their resource's.
   Chromium does, with Local Network Access; where a browser doesn't, a

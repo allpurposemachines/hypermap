@@ -19,6 +19,12 @@ Markup Shorthands: markdown yes, dfn yes
 		"publisher": "WICG",
 		"status": "Unofficial Proposal Draft (archived)"
 	},
+	"WEBCRYPTO-MODERN-ALGOS": {
+		"title": "Modern Algorithms in the Web Cryptography API",
+		"href": "https://wicg.github.io/webcrypto-modern-algos/",
+		"publisher": "WICG",
+		"status": "Draft Community Group Report"
+	},
 	"ECMA-429": {
 		"title": "Minimum Common Web API",
 		"href": "https://ecma-international.org/publications-and-standards/standards/ecma-429/",
@@ -99,6 +105,23 @@ A simple HyperMap resource representing a stock price:
 }
 </pre>
 </div>
+
+<h3 id="interface-design">Interface Design</h3>
+
+HyperMap's interfaces are web platform interfaces: they extend
+{{EventTarget}}, return promises, throw {{TypeError}} and {{DOMException}}s,
+and reuse the web's interfaces where the web has one, so that they work the
+same in browsers and elsewhere.
+
+An interface that produces a sequence of values over time, or a sequence too
+large to hold at once, is async iterable, as {{StorageArea}} is, so that
+scripts consume it with `for await`. It doesn't define a stream type of its
+own, and doesn't require {{ReadableStream}}, though web streams are async
+iterable too. Async iteration is the part every proposal for streams in
+JavaScript agrees on, including those simpler than web streams, such as
+<a href="https://blog.cloudflare.com/a-better-web-streams-api/">a streams
+model built on async iterables</a>, so interfaces built on it work with
+whichever the platform settles on.
 
 
 <h2 id="infrastructure">Infrastructure</h2>
@@ -1170,7 +1193,10 @@ A realm's global object has at least the Minimum Common Web API
 such as `fetch()`, {{URL/URL()|URL}}, streams, {{SubtleCrypto}} and timers, with
 `navigator.userAgent` naming the user agent, and `error` and
 `unhandledrejection` events on the global object for uncaught errors. An
-uncaught error is reported, but doesn't end the realm. Scripts may also have
+uncaught error is reported, but doesn't end the realm. Its {{SubtleCrypto}}
+MUST support at least ML-KEM-768 and ML-DSA-65, as defined in
+[[WEBCRYPTO-MODERN-ALGOS]], so that scripts can encapsulate keys and sign
+with post-quantum algorithms. Scripts may also have
 other APIs of their realm that involve no origin, such as {{WebSocket}}; a
 browser's realms, being documents, have many more.
 
@@ -1391,6 +1417,11 @@ loading — MUST:
 * follow redirects.
 
 A browser-based user agent makes them as CORS requests.
+
+Connections over TLS, the user agent's and its scripts', MUST offer a
+hybrid post-quantum key exchange, such as X25519MLKEM768
+(<a href="https://datatracker.ietf.org/doc/draft-ietf-tls-ecdhe-mlkem/">draft-ietf-tls-ecdhe-mlkem</a>),
+and SHOULD prefer it. Browser-based user agents get this from the browser.
 
 <h3 id="loading">Loading</h3>
 
