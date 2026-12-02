@@ -14,6 +14,9 @@ deno_error = "=0.7.1"
 deno_fetch = "=0.284.0"
 deno_crypto = "=0.274.0"
 deno_permissions = "=0.119.0"
+deno_websocket = "=0.265.0"
+deno_net = "=0.252.0"
+deno_tls = "=0.247.0"
 sys_traits = { version = "0.1.29", features = ["real", "libc"] }
 http = "1"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }

@@ -1149,7 +1149,8 @@ A realm exposes the <a>Hypermap interface</a>, such as {{HypermapMap}} and
 
 Realms have no `location`, history or other way to navigate. A script's
 `import.meta.url` is its own URL, and each instance's {{Hypermap/url}} is the
-resource it's in.
+resource it's in. Relative URLs given to the realm's APIs, such as `fetch()`
+or {{WebSocket}}, resolve against the script's URL, as in a worker.
 
 <div class="note">
 On the web, `location` belongs to the document a script shares a realm with.

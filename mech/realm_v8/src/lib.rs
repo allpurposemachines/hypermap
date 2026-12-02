@@ -38,12 +38,14 @@ async fn op_realm_receive(state: Rc<RefCell<OpState>>) -> Option<String> {
 	message.map(|message| message.to_string())
 }
 
-// deno_fetch loads deno_net's TLS helpers, which realms never use.
+// deno_fetch loads deno_net's TLS helpers, which realms never use. Its ops
+// (sockets, listeners, QUIC) aren't installed either: deno_websocket needs
+// only its Rust side.
 deno_core::extension!(deno_net, lazy_loaded_js = [dir "src/deno_net", "02_tls.js"]);
 
 deno_core::extension!(
 	mech_realm,
-	deps = [deno_webidl, deno_web, deno_net, deno_fetch, deno_crypto],
+	deps = [deno_webidl, deno_web, deno_net, deno_fetch, deno_crypto, deno_websocket],
 	ops = [op_realm_post, op_realm_receive],
 	esm_entry_point = "ext:mech_realm/globals.js",
 	esm = [dir "src", "globals.js"],
@@ -58,7 +60,7 @@ fn allowed_hosts(origins: &[String]) -> Vec<String> {
 	origins
 		.iter()
 		.filter_map(|origin| Url::parse(origin).ok())
-		.filter(|url| matches!(url.scheme(), "http" | "https"))
+		.filter(|url| matches!(url.scheme(), "http" | "https" | "ws" | "wss"))
 		.filter_map(|url| Some(format!("{}:{}", url.host_str()?, url.port_or_known_default()?)))
 		.collect()
 }
@@ -97,6 +99,7 @@ struct Stopper {
 #[derive(Clone, Default)]
 pub struct V8RealmHost {
 	http: reqwest::Client,
+	also_reachable: Vec<String>,
 }
 
 impl V8RealmHost {
@@ -110,11 +113,19 @@ impl V8RealmHost {
 		});
 		V8RealmHost::default()
 	}
+
+	/// Lets every realm's connections also reach `origins`, beyond the
+	/// resource's and script's. Only for test harnesses, like WPT's, whose
+	/// servers listen on several origins: the spec allows no more.
+	pub fn also_reaching(mut self, origins: Vec<String>) -> Self {
+		self.also_reachable = origins;
+		self
+	}
 }
 
 impl RealmHost for V8RealmHost {
 	fn create(&self, script: &Url, origins: &[String]) -> Result<RealmChannel, Error> {
-		let hosts = allowed_hosts(origins);
+		let hosts = allowed_hosts(&[origins, &self.also_reachable].concat());
 		let (to_realm, inbox) = mpsc::unbounded_channel();
 		let (outbox, from_realm) = mpsc::unbounded_channel();
 		let (shutdown, shutdown_signal) = oneshot::channel::<()>();
@@ -122,11 +133,12 @@ impl RealmHost for V8RealmHost {
 		let stopper = Arc::new(Mutex::new(Stopper::default()));
 		let thread_stopper = stopper.clone();
 		let http = self.http.clone();
+		let base = script.to_string();
 		std::thread::Builder::new()
 			.name(format!("realm {script}"))
 			.spawn(move || {
 				let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-				runtime.block_on(run(http, hosts, inbox, outbox, shutdown_signal, thread_stopper));
+				runtime.block_on(run(http, base, hosts, inbox, outbox, shutdown_signal, thread_stopper));
 				let _ = done.send(());
 			})
 			.map_err(|error| Error::new(ErrorName::InvalidStateError, format!("Couldn't start a realm: {error}")))?;
@@ -144,6 +156,7 @@ impl RealmHost for V8RealmHost {
 
 async fn run(
 	http: reqwest::Client,
+	base: String,
 	hosts: Vec<String>,
 	inbox: mpsc::UnboundedReceiver<Value>,
 	outbox: mpsc::UnboundedSender<Value>,
@@ -166,6 +179,7 @@ async fn run(
 				..Default::default()
 			}),
 			deno_crypto::deno_crypto::init(None),
+			deno_websocket::deno_websocket::init(),
 			mech_realm::init(),
 		],
 		..Default::default()
@@ -189,7 +203,7 @@ async fn run(
 		}
 		stopper.handle = Some(runtime.v8_isolate().thread_safe_handle());
 	}
-	let source = format!("((realm) => {{\n{BOOTSTRAP}\n}})({REALM_SOURCE});");
+	let source = format!("((realm, base) => {{\n{BOOTSTRAP}\n}})({REALM_SOURCE}, {});", Value::String(base));
 	if let Err(error) = runtime.execute_script("<mech realm>", source) {
 		return failed(&errors, error.to_string());
 	}

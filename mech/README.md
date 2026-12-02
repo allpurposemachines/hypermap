@@ -22,7 +22,7 @@ See `man mech` (or [doc/mech.1.scd](doc/mech.1.scd)) for every command.
 | Crate | What it is |
 | --- | --- |
 | [core](core/) (`mech_core`) | The user agent, with no JavaScript engine: the tree, resources and capabilities, frames and history, and the user agent's side of script realms, behind a realm host trait. It runs the shared [conformance](../conformance/) cases. |
-| [realm_v8](realm_v8/) (`mech_realm_v8`) | Script realms as V8 isolates (`deno_core`, `deno_web`, `deno_fetch` and `deno_crypto`), each on its own thread, with the WinterTC Minimum Common Web API and `fetch()` limited to the resource's and script's origins. It builds in the polyfill's sandbox bundle (`polyfill/src/sandbox/bundle.js`). |
+| [realm_v8](realm_v8/) (`mech_realm_v8`) | Script realms as V8 isolates (`deno_core`, `deno_web`, `deno_fetch`, `deno_crypto` and `deno_websocket`), each on its own thread, with the WinterTC Minimum Common Web API, and `fetch()`, `WebSocket` and `EventSource` limited to the resource's and script's origins. Its results on web-platform-tests are in `../wpt/`. It builds in the polyfill's sandbox bundle (`polyfill/src/sandbox/bundle.js`). |
 | [cli](cli/) (`mech`) | The `mech` binary: the client, and the daemon (`mech daemon`, which `mech start` runs) speaking [varlink](com.hypermap.mech.varlink) on a Unix socket. |
 
 The realm protocol between the user agent and its realms is in

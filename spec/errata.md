@@ -36,9 +36,17 @@ says otherwise, it applies to both.
 
 ## Mech
 
-- **Connections from realms:** Mech's V8 realms have `fetch()`, limited to
-  the resource's and the script's origins, but not yet `WebSocket` or
-  `EventSource` (#42).
+- **Connections from realms:** `fetch()`, `WebSocket` and `EventSource`
+  reach only the resource's and the script's origins, but Mech doesn't apply
+  CORS. A script can read responses that lack `Access-Control-Allow-Origin`,
+  and requests are never preflighted, so a service that forgets CORS works in
+  Mech but not in a browser. Also unlike a browser:
+  - `redirect: "manual"` gives the redirect response itself rather than an
+    opaque one;
+  - scripts can set forbidden request headers, such as `Host` and `Sec-*`;
+  - `Request` and `Headers` don't hide the forbidden headers.
+- **Web platform tests:** what else Mech's realms fail of WPT, and why, is in
+  `wpt/expectations/mech.json` (see `wpt/README.md`).
 - **Resource hints:** `prefetch`, `preload` and `preconnect` are ignored,
   which the spec allows, since they're hints.
 - **Deep nesting:** resources nested more than 128 levels deep fail to

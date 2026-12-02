@@ -43,6 +43,10 @@ const formData = load("ext:deno_fetch/21_formdata.js");
 const request = load("ext:deno_fetch/23_request.js");
 const response = load("ext:deno_fetch/23_response.js");
 const fetchModule = load("ext:deno_fetch/26_fetch.js");
+const fileReader = load("ext:deno_web/10_filereader.js");
+const eventSource = load("ext:deno_fetch/27_eventsource.js");
+const webSocket = core.createLazyLoader("ext:deno_websocket/01_websocket.js")();
+const { getLocationHref } = load("ext:deno_web/12_location.js");
 const crypto = load("ext:deno_crypto/00_crypto.js");
 
 const define = (name, value) => Object.defineProperty(globalThis, name, { value, enumerable: false, configurable: true, writable: true });
@@ -66,6 +70,7 @@ const interfaces = {
 	TextDecoderStream: encoding.TextDecoderStream,
 	Blob: file.Blob,
 	File: file.File,
+	FileReader: fileReader.FileReader,
 	MessageChannel: messagePort.MessageChannel,
 	MessagePort: messagePort.MessagePort,
 	CompressionStream: compression.CompressionStream,
@@ -89,9 +94,91 @@ for (const name of [
 ]) {
 	interfaces[name] = streams[name];
 }
+
+// WebSocket and EventSource take only the web's arguments: Deno's extra
+// options (headers, HTTP clients, certificates) would let a script add
+// credentials or skip TLS checks. A WebSocket handshake says it comes from
+// an opaque origin, as fetch() requests do.
+// The constructor's second argument: (sequence<DOMString> or DOMString or
+// WebSocketInit), as the protocols it names.
+const protocolList = (protocols, dictionary = true) => {
+	if (protocols === undefined || protocols === null && dictionary) {
+		return [];
+	}
+	if ((typeof protocols === "object" && protocols !== null) || typeof protocols === "function") {
+		if (typeof protocols[Symbol.iterator] === "function") {
+			return Array.from(protocols, (protocol) => `${protocol}`);
+		}
+		if (dictionary) {
+			return protocolList(protocols.protocols, false);
+		}
+		throw new TypeError("Failed to construct 'WebSocket': The provided value cannot be converted to a sequence.");
+	}
+	return [`${protocols}`];
+};
+const withWebArguments = (target, convert) => {
+	const wrapped = new Proxy(target, {
+		construct: (target, args, newTarget) => Reflect.construct(target, args.length === 0 ? [] : [args[0], convert(args[1])], newTarget === wrapped ? target : newTarget),
+	});
+	Object.defineProperty(target.prototype, "constructor", { value: wrapped, writable: true, configurable: true, enumerable: false });
+	return wrapped;
+};
+// Deno refuses a socket to a host the realm can't reach by throwing from the
+// constructor; a browser fails the connection instead, with error and close
+// events, so that's what a refused socket does here.
+const refusedSocket = (url, newTarget) => {
+	const socket = webSocket.createWebSocketBranded();
+	Object.setPrototypeOf(socket, newTarget.prototype);
+	const slot = (name) => Object.getOwnPropertySymbols(socket).find((symbol) => symbol.description === name);
+	socket[slot("[[url]]")] = new URL(url).href;
+	socket.binaryType = "blob";
+	setTimeout(() => {
+		socket[webSocket._readyState] = 3;
+		socket.dispatchEvent(new event.ErrorEvent("error"));
+		socket.dispatchEvent(new event.CloseEvent("close", { wasClean: false, code: 1006 }));
+	}, 0);
+	return socket;
+};
+const DenoWebSocket = webSocket.WebSocket;
+interfaces.WebSocket = new Proxy(DenoWebSocket, {
+	construct(target, args, newTarget) {
+		if (args.length === 0) {
+			return Reflect.construct(target, [], target);
+		}
+		const prototype = newTarget === interfaces.WebSocket ? target : newTarget;
+		try {
+			return Reflect.construct(target, [args[0], { protocols: protocolList(args[1]), headers: [["origin", "null"]] }], prototype);
+		} catch (error) {
+			if (error?.name !== "NotCapable") {
+				throw error;
+			}
+			return refusedSocket(new URL(args[0], getLocationHref()).href, prototype);
+		}
+	},
+});
+Object.defineProperty(DenoWebSocket.prototype, "constructor", { value: interfaces.WebSocket, writable: true, configurable: true, enumerable: false });
+interfaces.CloseEvent = event.CloseEvent;
+interfaces.EventSource = withWebArguments(eventSource.EventSource, (init) => ({ withCredentials: Boolean(init?.withCredentials) }));
+
 for (const [name, value] of Object.entries(interfaces)) {
 	define(name, value);
 }
+
+// Deno's ops name a DOMException they throw by class, like
+// "DOMExceptionSyntaxError"; without a builder for it, the realm would get a
+// plain Error.
+for (const name of [
+	"IndexSizeError", "HierarchyRequestError", "WrongDocumentError", "InvalidCharacterError", "NoModificationAllowedError",
+	"NotFoundError", "NotSupportedError", "InUseAttributeError", "InvalidStateError", "SyntaxError", "InvalidModificationError",
+	"NamespaceError", "InvalidAccessError", "TypeMismatchError", "SecurityError", "NetworkError", "AbortError", "URLMismatchError",
+	"TimeoutError", "InvalidNodeTypeError", "DataCloneError", "EncodingError", "NotReadableError", "UnknownError",
+	"ConstraintError", "DataError", "TransactionInactiveError", "ReadOnlyError", "VersionError", "OperationError",
+	"NotAllowedError", "OptOutError",
+]) {
+	core.registerErrorBuilder(`DOMException${name}`, (message) => new interfaces.DOMException(message, name));
+}
+core.registerErrorBuilder("DOMExceptionQuotaExceededError", (message) =>
+	DOMException.QuotaExceededError ? new DOMException.QuotaExceededError(message) : new interfaces.DOMException(message, "QuotaExceededError"));
 
 // fetch() fails with a TypeError for any request it can't make, as in a
 // browser, including ones outside the realm's network allowlist (Deno would
