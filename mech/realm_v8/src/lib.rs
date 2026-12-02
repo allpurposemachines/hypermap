@@ -96,6 +96,24 @@ struct Stopper {
 	stopped: bool,
 }
 
+/// Makes aws-lc-rs rustls's process-wide provider, which every connection
+/// Mech makes takes (deno_fetch's, and reqwest's built here): with
+/// rustls's `prefer-post-quantum`, its handshakes offer X25519MLKEM768
+/// first, as browsers do.
+fn install_crypto_provider() {
+	static PROVIDER: std::sync::Once = std::sync::Once::new();
+	PROVIDER.call_once(|| {
+		let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+	});
+}
+
+/// An HTTP client builder for the user agent's own requests, with the same
+/// TLS as realms' connections.
+pub fn http_client() -> reqwest::ClientBuilder {
+	install_crypto_provider();
+	reqwest::Client::builder()
+}
+
 #[derive(Clone, Default)]
 pub struct V8RealmHost {
 	http: reqwest::Client,
@@ -104,14 +122,7 @@ pub struct V8RealmHost {
 
 impl V8RealmHost {
 	pub fn new() -> Self {
-		// deno_fetch's TLS takes rustls's process-wide provider, which is
-		// ambiguous with both aws-lc-rs and ring linked in (reqwest brings
-		// ring, and picks it explicitly).
-		static PROVIDER: std::sync::Once = std::sync::Once::new();
-		PROVIDER.call_once(|| {
-			let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-		});
-		V8RealmHost::default()
+		V8RealmHost { http: http_client().build().expect("an HTTP client"), ..Default::default() }
 	}
 
 	/// Lets every realm's connections also reach `origins`, beyond the

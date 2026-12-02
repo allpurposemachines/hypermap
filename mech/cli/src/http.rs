@@ -15,7 +15,7 @@ pub struct Http {
 
 impl Http {
 	pub fn new() -> Self {
-		let client = reqwest::Client::builder()
+		let client = mech_realm_v8::http_client()
 			.referer(false)
 			.redirect(reqwest::redirect::Policy::limited(20))
 			.user_agent(concat!("mech/", env!("CARGO_PKG_VERSION")))
