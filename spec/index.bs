@@ -13,6 +13,12 @@ Markup Shorthands: markdown yes, dfn yes
 
 <pre class=biblio>
 {
+	"KV-STORAGE": {
+		"title": "KV Storage",
+		"href": "https://github.com/WICG/kv-storage",
+		"publisher": "WICG",
+		"status": "Unofficial Proposal Draft (archived)"
+	},
 	"ECMA-429": {
 		"title": "Minimum Common Web API",
 		"href": "https://ecma-international.org/publications-and-standards/standards/ecma-429/",
@@ -1183,6 +1189,10 @@ every open resource of that origin in the user agent:
 * `BroadcastChannel`, whose messages reach every other open channel with the
     same name and origin, in any realm. Messages are JSON values: posting one
     that JSON can't represent throws a "{{DataCloneError}}" {{DOMException}}.
+* `storage` and `StorageArea`, an asynchronous key-value store with the
+    interface of the KV Storage proposal [[KV-STORAGE]], kept by the user
+    agent for the resource's origin across resources and sessions (see
+    below).
 
 <div class="note">
 These replace the sandbox's own, which an opaque origin makes useless: the
@@ -1191,7 +1201,51 @@ the same sandbox. The user agent carries them over the realm's port (see the
 realm protocol), and treats every call as untrusted.
 </div>
 
-Issue: Define storage, scoped to the resource's origin (#37).
+<pre class=idl>
+[Exposed=*]
+interface StorageArea {
+  constructor(DOMString name);
+  Promise&lt;undefined> set(DOMString key, any value);
+  Promise&lt;any> get(DOMString key);
+  Promise&lt;undefined> delete(DOMString key);
+  Promise&lt;undefined> clear();
+  async_iterable&lt;DOMString, any>;
+};
+</pre>
+
+A {{StorageArea}} is a named area of the resource's origin's storage. The
+global `storage` is the area named "`default`"; `new StorageArea(name)`
+gives another, and areas with the same name are the same area. Keys are
+strings and values are JSON values, ordered by key as strings compare in
+JavaScript (by UTF-16 code units).
+
+* {{StorageArea/get(key)}} resolves with the key's value, or undefined.
+* {{StorageArea/set(key, value)}} stores a copy of the value, resolving once
+    it's stored. Setting undefined deletes the key. A value JSON can't
+    represent rejects with a "{{DataCloneError}}" {{DOMException}}.
+* {{StorageArea/delete(key)}} and {{StorageArea/clear()}} remove one key, or
+    the whole area.
+* `keys()`, `values()` and `entries()` iterate over the area in key order,
+    and iterating the area itself gives its entries.
+
+A key that isn't a string rejects with a "{{DataError}}" {{DOMException}}.
+User agents limit each origin's storage, counting each entry's key and its
+value's JSON text in UTF-16 code units, and should allow at least 5,000,000.
+A write that would go over rejects with a "{{QuotaExceededError}}"
+{{DOMException}} and stores nothing. Each origin's requests take effect in
+the order they're made.
+
+<div class="note">
+KV Storage, proposed in the WICG as an async successor to `localStorage`
+layered on IndexedDB, was never shipped, and its repository is archived; no
+standard async key-value interface replaced it. HyperMap takes its interface
+as it was proposed, narrowed to what crosses the realm's port: string keys
+(KV Storage allowed any IndexedDB key) and JSON values (it allowed anything
+structured clone can copy), and without `backingStore`, which exposed the
+IndexedDB database underneath. Each restriction can be lifted later without
+breaking scripts. A browser realm's own `localStorage` and IndexedDB belong
+to its opaque origin and are lost with it.
+</div>
 
 <h3 id="script-lifecycle">Script Lifecycle</h3>
 

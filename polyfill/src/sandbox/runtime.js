@@ -192,11 +192,13 @@ export const connect = (port, { importModule, global = globalThis }) => {
 
 // Puts the provided APIs where the web has them, replacing an opaque
 // sandbox's own, which are isolated or throw.
-const installProvided = (global, { Lock, LockManager, BroadcastChannel, locks }) => {
+const installProvided = (global, { Lock, LockManager, BroadcastChannel, StorageArea, locks, storage }) => {
 	const define = (target, name, value) => Object.defineProperty(target, name, { value, writable: true, configurable: true });
 	define(global, 'Lock', Lock);
 	define(global, 'LockManager', LockManager);
 	define(global, 'BroadcastChannel', BroadcastChannel);
+	define(global, 'StorageArea', StorageArea);
+	define(global, 'storage', storage);
 	if (global.navigator === undefined) {
 		define(global, 'navigator', {});
 	}

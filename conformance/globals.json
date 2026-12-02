@@ -92,7 +92,9 @@
 		"navigator.locks",
 		"Lock",
 		"LockManager",
-		"BroadcastChannel"
+		"BroadcastChannel",
+		"storage",
+		"StorageArea"
 	],
 	"absent": [
 		"HypermapFrame",

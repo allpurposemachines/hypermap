@@ -107,7 +107,10 @@ interface the [spec](https://www.hypermap.dev/spec/) defines:
 
 - the named exports, and the `/global` entry point that installs them;
 - `new HypermapUserAgent()`, for a user agent other than `navigator.hypermap`;
-- the generated sandbox runtime (`src/sandbox/bundle.js`).
+- the generated sandbox runtime (`src/sandbox/bundle.js`);
+- where scripts' `storage` is kept: the embedding page's IndexedDB, in a
+  database named `hypermap-script-storage`, shared by every user agent in
+  the page, or in memory where there's no IndexedDB (Node).
 
 ## Development
 

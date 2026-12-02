@@ -16,6 +16,7 @@ significant, and runners must keep it.
 | `parse.json` | Parsing a resource's `text` fetched from `url`: its `source`, `view`, node `encoding` (the realm protocol's snapshot) and `capabilities` by path, or an `error` name. |
 | `operations.json` | Applying one replica sync `op` to a tree built from `source`: the `result` source, or `error: true`, which leaves the tree unchanged. |
 | `globals.json` | What a script realm's global object must have (the WinterTC Minimum Common Web API, the Hypermap interface and the provided APIs) and must not. |
+| `storage.json` | Storage requests from realms of an `origin` and what the user agent answers each, under a small `quota`. |
 | `activation.json` | The request for activating `control` in a parsed resource, after `edits` (attribute changes) and `inputs` (value changes): `method`, `url`, `headers` and `body`, or null. |
 
 Error names are the ones the spec uses (`TypeError`, `SyntaxError`); an

@@ -1,12 +1,12 @@
 //! The user agent's side of the APIs it provides to scripts (#37): Web
-//! Locks and BroadcastChannel, scoped to the resource's origin and shared by
-//! every page of that origin open in the user agent. Each realm is a
+//! Locks, BroadcastChannel and storage, scoped to the resource's origin and
+//! shared by every page of that origin open in the user agent. Each realm is a
 //! client. Its messages are untrusted: ids are its own, and malformed
 //! messages are dropped. A port of the polyfill's services.js; see
 //! spec/realm-protocol.md.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::rc::Rc;
 
@@ -53,8 +53,125 @@ struct Client {
 	channels: HashMap<u64, String>,
 }
 
+/// A change to an origin's storage, for a store to keep.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+	Set { area: String, key: String, value: Value },
+	Delete { area: String, key: String },
+	Clear { area: String },
+}
+
+/// Where storage is kept between runs. Every origin's entries are loaded
+/// once, when a realm of that origin first uses storage; every change is
+/// then written, in order.
+pub trait Store {
+	/// Every (area, key, value) the origin has.
+	fn load(&self, origin: &str) -> Vec<(String, String, Value)>;
+	fn write(&self, origin: &str, change: &Change);
+}
+
+/// A store that keeps nothing beyond the user agent's lifetime.
+#[derive(Default, Debug)]
+pub struct MemoryStore;
+
+impl Store for MemoryStore {
+	fn load(&self, _origin: &str) -> Vec<(String, String, Value)> {
+		vec![]
+	}
+
+	fn write(&self, _origin: &str, _change: &Change) {}
+}
+
+/// A store on disk: a JSON file per origin in a directory, holding a list
+/// of [area, key, value], rewritten whole (through a temporary file and a
+/// rename) on each change.
+#[derive(Debug)]
+pub struct FileStore {
+	dir: std::path::PathBuf,
+}
+
+impl FileStore {
+	pub fn new(dir: std::path::PathBuf) -> Self {
+		FileStore { dir }
+	}
+
+	fn path(&self, origin: &str) -> std::path::PathBuf {
+		let name: String = origin
+			.bytes()
+			.map(|b| if b.is_ascii_alphanumeric() || b == b'.' || b == b'-' { (b as char).to_string() } else { format!("%{b:02X}") })
+			.collect();
+		self.dir.join(format!("{name}.json"))
+	}
+}
+
+impl Store for FileStore {
+	fn load(&self, origin: &str) -> Vec<(String, String, Value)> {
+		let Ok(text) = std::fs::read_to_string(self.path(origin)) else { return vec![] };
+		let entries: Vec<(String, String, Value)> = serde_json::from_str(&text).unwrap_or_default();
+		entries
+	}
+
+	fn write(&self, origin: &str, change: &Change) {
+		let mut entries = self.load(origin);
+		match change {
+			Change::Set { area, key, value } => match entries.iter_mut().find(|(a, k, _)| a == area && k == key) {
+				Some(entry) => entry.2 = value.clone(),
+				None => entries.push((area.clone(), key.clone(), value.clone())),
+			},
+			Change::Delete { area, key } => entries.retain(|(a, k, _)| a != area || k != key),
+			Change::Clear { area } => entries.retain(|(a, _, _)| a != area),
+		}
+		let path = self.path(origin);
+		let temporary = path.with_extension("json.tmp");
+		let written = std::fs::create_dir_all(&self.dir)
+			.and_then(|()| std::fs::write(&temporary, serde_json::to_string(&entries).unwrap_or_default()))
+			.and_then(|()| std::fs::rename(&temporary, &path));
+		if let Err(error) = written {
+			eprintln!("mech: couldn't keep storage for {origin}: {error}");
+		}
+	}
+}
+
+/// Keys order by UTF-16 code units, as IndexedDB's and JavaScript's do.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Key(String);
+
+impl Ord for Key {
+	fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+		self.0.encode_utf16().cmp(other.0.encode_utf16())
+	}
+}
+
+impl PartialOrd for Key {
+	fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+		Some(self.cmp(other))
+	}
+}
+
+/// What an entry counts against its origin's quota: its key and its
+/// value's JSON text, in UTF-16 code units.
+fn size_of(key: &str, value: &Value) -> usize {
+	key.encode_utf16().count() + value.to_string().encode_utf16().count()
+}
+
+#[derive(Default)]
+struct Storage {
+	areas: HashMap<String, BTreeMap<Key, Value>>,
+	used: usize,
+}
+
+impl Storage {
+	fn put(&mut self, area: String, key: String, value: Value) {
+		self.used += size_of(&key, &value);
+		if let Some(old) = self.areas.entry(area).or_default().insert(Key(key.clone()), value) {
+			self.used -= size_of(&key, &old);
+		}
+	}
+}
+
 #[derive(Default)]
 struct State {
+	storage: HashMap<String, Storage>,
 	clients: HashMap<ClientId, Client>,
 	locks: HashMap<(String, String), Queue>,
 	// (origin, name) -> open channels, as (client, channel id)
@@ -64,6 +181,8 @@ struct State {
 
 pub struct Services {
 	limit: usize,
+	quota: usize,
+	store: Rc<dyn Store>,
 	state: RefCell<State>,
 }
 
@@ -95,8 +214,14 @@ fn free(queue: &Queue, mode: Mode) -> bool {
 
 impl Services {
 	/// limit caps each realm's locks (held or queued) and open channels.
+	/// Storage is kept in memory, with a quota of 5,000,000 per origin.
 	pub fn new(limit: usize) -> Self {
-		Services { limit, state: RefCell::new(State::default()) }
+		Services::with_storage(limit, 5_000_000, Rc::new(MemoryStore))
+	}
+
+	/// quota caps each origin's storage, kept in store.
+	pub fn with_storage(limit: usize, quota: usize, store: Rc<dyn Store>) -> Self {
+		Services { limit, quota, store, state: RefCell::new(State::default()) }
 	}
 
 	pub fn connect(self: &Rc<Self>, origin: String, send: Send) -> ServiceClient {
@@ -117,7 +242,7 @@ impl Services {
 
 	fn receive(&self, client: ClientId, message: &Value) -> bool {
 		let Some(kind) = message.get("type").and_then(Value::as_str) else { return false };
-		if !kind.starts_with("lock-") && !kind.starts_with("channel-") {
+		if !kind.starts_with("lock-") && !kind.starts_with("channel-") && kind != "storage" {
 			return false;
 		}
 		if !self.state.borrow().clients.contains_key(&client) {
@@ -141,6 +266,18 @@ impl Services {
 					self.send(client, json!({ "type": "lock-snapshot", "queryId": query_id, "held": held, "pending": pending }));
 				}
 			}
+			"storage" => {
+				if let Some(request_id) = id(message.get("requestId")) {
+					let answer = self.storage(client, message);
+					let mut result = json!({ "type": "storage-result", "requestId": request_id });
+					match answer {
+						Ok(Some(value)) => result["value"] = value,
+						Ok(None) => {}
+						Err((name, message)) => result["error"] = json!({ "name": name, "message": message }),
+					}
+					self.send(client, result);
+				}
+			}
 			"channel-open" => self.open(client, message),
 			"channel-post" => self.post(client, message),
 			"channel-close" => {
@@ -151,6 +288,72 @@ impl Services {
 			_ => {}
 		}
 		true
+	}
+
+	// -- Storage -----------------------------------------------------------------
+
+	fn storage(&self, client: ClientId, message: &Value) -> Result<Option<Value>, (&'static str, String)> {
+		let method = message.get("method").and_then(Value::as_str).unwrap_or_default();
+		if !matches!(method, "get" | "set" | "delete" | "clear" | "keys" | "entries") {
+			return Err(("NotSupportedError", format!("Unknown storage method {method}")));
+		}
+		let Some(area) = message.get("area").and_then(Value::as_str) else {
+			return Err(("DataError", "A storage area's name must be a string".into()));
+		};
+		let key = message.get("key").and_then(Value::as_str);
+		if matches!(method, "get" | "set" | "delete") && key.is_none() {
+			return Err(("DataError", "A storage key must be a string".into()));
+		}
+		let value = message.get("value");
+		// Anything that arrives as JSON is a JSON value; only a missing one is wrong.
+		if method == "set" && value.is_none() {
+			return Err(("DataError", "A stored value must be a JSON value".into()));
+		}
+		let origin = self.state.borrow().clients[&client].origin.clone();
+		self.load(&origin);
+		let mut state = self.state.borrow_mut();
+		let storage = state.storage.get_mut(&origin).unwrap();
+		let entries = storage.areas.get(area);
+		let change = match method {
+			"get" => return Ok(entries.and_then(|entries| entries.get(&Key(key.unwrap().into())).cloned())),
+			"keys" => return Ok(Some(Value::Array(entries.map(|entries| entries.keys().map(|k| json!(k.0)).collect()).unwrap_or_default()))),
+			"entries" => return Ok(Some(Value::Array(entries.map(|entries| entries.iter().map(|(k, v)| json!([k.0, v])).collect()).unwrap_or_default()))),
+			"set" => {
+				let (key, value) = (key.unwrap(), value.unwrap());
+				let before = entries.and_then(|entries| entries.get(&Key(key.into()))).map_or(0, |old| size_of(key, old));
+				if storage.used - before + size_of(key, value) > self.quota {
+					return Err(("QuotaExceededError", "The origin's storage quota is used up".into()));
+				}
+				storage.put(area.into(), key.into(), value.clone());
+				Change::Set { area: area.into(), key: key.into(), value: value.clone() }
+			}
+			"delete" => {
+				let key = key.unwrap();
+				let Some(old) = storage.areas.get_mut(area).and_then(|entries| entries.remove(&Key(key.into()))) else { return Ok(None) };
+				storage.used -= size_of(key, &old);
+				Change::Delete { area: area.into(), key: key.into() }
+			}
+			_ => {
+				if let Some(entries) = storage.areas.remove(area) {
+					storage.used -= entries.iter().map(|(k, v)| size_of(&k.0, v)).sum::<usize>();
+				}
+				Change::Clear { area: area.into() }
+			}
+		};
+		drop(state);
+		self.store.write(&origin, &change);
+		Ok(None)
+	}
+
+	fn load(&self, origin: &str) {
+		if self.state.borrow().storage.contains_key(origin) {
+			return;
+		}
+		let mut storage = Storage::default();
+		for (area, key, value) in self.store.load(origin) {
+			storage.put(area, key, value);
+		}
+		self.state.borrow_mut().storage.insert(origin.into(), storage);
 	}
 
 	// -- Locks -------------------------------------------------------------------

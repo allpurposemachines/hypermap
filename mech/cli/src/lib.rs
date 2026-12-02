@@ -23,6 +23,17 @@ pub fn pid_path() -> String {
 	std::env::var("MECH_PID_PATH").unwrap_or_else(|_| "/tmp/mech.pid".to_string())
 }
 
+/// Where scripts' storage is kept: a file per origin.
+pub fn storage_path() -> std::path::PathBuf {
+	if let Ok(path) = std::env::var("MECH_STORAGE_PATH") {
+		return path.into();
+	}
+	let data = std::env::var("XDG_DATA_HOME")
+		.map(std::path::PathBuf::from)
+		.unwrap_or_else(|_| std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/tmp".into())).join(".local/share"));
+	data.join("mech/storage")
+}
+
 pub fn cleanup() {
 	let _ = std::fs::remove_file(socket_path());
 	let _ = std::fs::remove_file(pid_path());

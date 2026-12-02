@@ -97,6 +97,7 @@ impl Mech {
 			.args(args)
 			.env("MECH_SOCKET_PATH", self.dir.join("mech.sock"))
 			.env("MECH_PID_PATH", self.dir.join("mech.pid"))
+			.env("MECH_STORAGE_PATH", self.dir.join("storage"))
 			.output()
 			.unwrap()
 	}

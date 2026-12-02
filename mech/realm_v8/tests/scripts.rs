@@ -269,3 +269,31 @@ fn shares_locks_and_broadcast_channels_across_pages_of_an_origin() {
 		until(|| two.source("/got") == Some(json!(true))).await;
 	});
 }
+
+#[test]
+fn gives_scripts_storage_shared_by_pages_of_an_origin() {
+	local(async {
+		let options = PageOptions::default();
+		let script = module(r#"export const start = async (h) => {
+			if (h.root.at('write').value) {
+				await storage.set('k', { from: 'one' });
+				await new StorageArea('other').set('k', 2);
+			}
+			h.root.set('read', [await storage.get('k') ?? null, await new StorageArea('other').get('k') ?? null, await storage.get(1).catch((e) => e.name)]);
+		};"#);
+		let one = setup(json!({ "#": { "scripts": [script] }, "write": true }), options.clone()).page;
+		one.start_scripts().await;
+		until(|| one.source("/read").is_some()).await;
+		let two = setup(json!({ "#": { "scripts": [script] }, "write": false }), options.clone()).page;
+		two.start_scripts().await;
+		until(|| two.source("/read").is_some()).await;
+		assert_eq!(two.source("/read").unwrap(), json!([{ "from": "one" }, 2, "DataError"]));
+		let elsewhere = {
+			let url = Url::parse("https://other.example/").unwrap();
+			Page::new(parse_resource(&json!({ "#": { "scripts": [script] }, "write": false }).to_string(), &url).unwrap(), url, Rc::new(V8RealmHost::new()), options.clone())
+		};
+		elsewhere.start_scripts().await;
+		until(|| elsewhere.source("/read").is_some()).await;
+		assert_eq!(elsewhere.source("/read").unwrap(), json!([null, null, "DataError"]));
+	});
+}

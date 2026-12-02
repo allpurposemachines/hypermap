@@ -1,16 +1,102 @@
-// The user agent's side of the APIs it provides to scripts (#37): Web Locks
-// and BroadcastChannel, scoped to the resource's origin and shared by every
-// page of that origin open in the user agent. Each realm is a client. Its
+// The user agent's side of the APIs it provides to scripts (#37): Web Locks,
+// BroadcastChannel and storage, scoped to the resource's origin and shared by
+// every page of that origin open in the user agent. Each realm is a client. Its
 // messages are untrusted: ids are its own, and malformed messages are
 // dropped. See spec/realm-protocol.md.
 
 const isId = (value) => Number.isSafeInteger(value) && value >= 0;
 const modes = new Set(['exclusive', 'shared']);
+const storageMethods = new Set(['get', 'set', 'delete', 'clear', 'keys', 'entries']);
+
+const isJsonValue = (value, seen = new Set()) => {
+	if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+		return true;
+	}
+	if (typeof value === 'number') {
+		return Number.isFinite(value);
+	}
+	if (typeof value !== 'object' || seen.has(value)) {
+		return false;
+	}
+	seen.add(value);
+	const prototype = Object.getPrototypeOf(value);
+	const ok = Array.isArray(value)
+		? value.every((item) => isJsonValue(item, seen))
+		: (prototype === Object.prototype || prototype === null) && Object.values(value).every((item) => isJsonValue(item, seen));
+	seen.delete(value);
+	return ok;
+};
+
+// Strings compare by UTF-16 code units, as IndexedDB keys do; JavaScript's
+// < already does.
+const byKey = ([a], [b]) => (a < b ? -1 : a > b ? 1 : 0);
+
+// What an entry counts against its origin's quota: its key and its value's
+// JSON text, in code units.
+const sizeOf = (key, value) => key.length + JSON.stringify(value).length;
+
+// A store that keeps nothing beyond the user agent's lifetime.
+export const memoryStore = () => ({
+	load: async () => [],
+	write: () => {},
+});
+
+// A store in the embedding page's IndexedDB, one record per entry, keyed by
+// [origin, area, key].
+export const indexedDBStore = (indexedDB, name = 'hypermap-script-storage') => {
+	let database;
+	const open = () => {
+		database ??= new Promise((resolve, reject) => {
+			const request = indexedDB.open(name, 1);
+			request.onupgradeneeded = () => request.result.createObjectStore('entries');
+			request.onsuccess = () => resolve(request.result);
+			request.onerror = () => reject(request.error);
+		});
+		return database;
+	};
+	const done = (request) => new Promise((resolve, reject) => {
+		request.onsuccess = () => resolve(request.result);
+		request.onerror = () => reject(request.error);
+	});
+	return {
+		async load(origin) {
+			const store = (await open()).transaction('entries').objectStore('entries');
+			const range = IDBKeyRange.bound([origin], [origin, []]);
+			const [keys, values] = await Promise.all([done(store.getAllKeys(range)), done(store.getAll(range))]);
+			return keys.map(([, area, key], index) => [area, key, values[index]]);
+		},
+		// Writes are queued in order; IndexedDB runs overlapping readwrite
+		// transactions in the order they were made.
+		write(origin, { method, area, key, value }) {
+			open().then((db) => {
+				const store = db.transaction('entries', 'readwrite').objectStore('entries');
+				if (method === 'set') {
+					store.put(value, [origin, area, key]);
+				} else if (method === 'delete') {
+					store.delete([origin, area, key]);
+				} else {
+					store.delete(IDBKeyRange.bound([origin, area], [origin, area, []]));
+				}
+			}).catch((error) => console.log('Hypermap storage:', error));
+		},
+	};
+};
 
 // A request can be granted when nothing queued is ahead of it, and nothing
 // held conflicts with it.
 const grantable = (state, mode) =>
 	state.queue.length === 0 && (state.held.length === 0 || (mode === 'shared' && state.held.every((lock) => lock.mode === 'shared')));
+
+// Storage state for each store: user agents sharing a store share it, so
+// they can't disagree about what's stored.
+const storageStates = new WeakMap();
+
+// The page's IndexedDB store, shared by every user agent in the page.
+let pageStore;
+export const defaultStore = () => {
+	pageStore ??= globalThis.indexedDB ? indexedDBStore(globalThis.indexedDB) : memoryStore();
+	return pageStore;
+};
 
 export class ScriptServices {
 	#limit;
@@ -19,10 +105,27 @@ export class ScriptServices {
 	// origin -> name -> Set of { client, channelId }
 	#channels = new Map();
 	#nextClient = 0;
+	// origin -> { data: area -> key -> value, used, ready }, shared by
+	// services with the same store
+	#storage;
+	#store;
+	#quota;
 
-	// limit caps each realm's locks (held or queued) and open channels.
-	constructor({ limit = 1000 } = {}) {
+	// limit caps each realm's locks (held or queued) and open channels;
+	// quota caps each origin's storage, kept in store.
+	constructor({ limit = 1000, quota = 5_000_000, store = memoryStore() } = {}) {
 		this.#limit = limit;
+		this.#quota = quota;
+		this.#store = store;
+		if (!storageStates.has(store)) {
+			storageStates.set(store, new Map());
+		}
+		this.#storage = storageStates.get(store);
+	}
+
+	// Settles once every storage request so far has been answered.
+	async idle() {
+		await Promise.all([...this.#storage.values()].map((state) => state.ready));
 	}
 
 	// A realm's handle: receive() takes its messages, returning whether they
@@ -37,7 +140,7 @@ export class ScriptServices {
 
 	#receive(client, message) {
 		const type = message?.type;
-		if (typeof type !== 'string' || !(type.startsWith('lock-') || type.startsWith('channel-'))) {
+		if (typeof type !== 'string' || !(type.startsWith('lock-') || type.startsWith('channel-') || type === 'storage')) {
 			return false;
 		}
 		if (client.closed) {
@@ -67,6 +170,11 @@ export class ScriptServices {
 				break;
 			case 'channel-post':
 				this.#post(client, message);
+				break;
+			case 'storage':
+				if (isId(message.requestId)) {
+					this.#storageRequest(client, message);
+				}
 				break;
 			case 'channel-close':
 				if (isId(message.channelId)) {
@@ -214,6 +322,90 @@ export class ScriptServices {
 		if (ends?.size === 0) {
 			this.#channels.get(client.origin).delete(end.name);
 		}
+	}
+
+	// -- Storage -----------------------------------------------------------------
+
+	// Requests for an origin are served in order, once its entries are
+	// loaded from the store.
+	#storageRequest(client, request) {
+		let state = this.#storage.get(client.origin);
+		if (!state) {
+			state = { data: new Map(), used: 0 };
+			state.ready = Promise.resolve(this.#store.load(client.origin)).then((entries) => {
+				for (const [area, key, value] of entries) {
+					this.#put(state, area, key, value);
+				}
+			}, (error) => console.log('Hypermap storage:', error));
+			this.#storage.set(client.origin, state);
+		}
+		state.ready = state.ready.then(() => {
+			const answer = this.#serve(client.origin, state, request);
+			if (!client.closed) {
+				client.send({ type: 'storage-result', requestId: request.requestId, ...answer });
+			}
+		});
+	}
+
+	#serve(origin, state, { method, area, key, value }) {
+		const error = (name, message) => ({ error: { name, message } });
+		if (!storageMethods.has(method)) {
+			return error('NotSupportedError', `Unknown storage method ${String(method)}`);
+		}
+		if (typeof area !== 'string') {
+			return error('DataError', 'A storage area\'s name must be a string');
+		}
+		if (['get', 'set', 'delete'].includes(method) && typeof key !== 'string') {
+			return error('DataError', 'A storage key must be a string');
+		}
+		if (method === 'set' && !isJsonValue(value)) {
+			return error('DataError', 'A stored value must be a JSON value');
+		}
+		const entries = state.data.get(area);
+		switch (method) {
+			case 'get':
+				return entries?.has(key) ? { value: entries.get(key) } : {};
+			case 'keys':
+			case 'entries': {
+				const sorted = [...(entries ?? [])].sort(byKey);
+				return { value: method === 'keys' ? sorted.map(([k]) => k) : sorted };
+			}
+			case 'set': {
+				const before = entries?.has(key) ? sizeOf(key, entries.get(key)) : 0;
+				if (state.used - before + sizeOf(key, value) > this.#quota) {
+					return error('QuotaExceededError', 'The origin\'s storage quota is used up');
+				}
+				this.#put(state, area, key, value);
+				break;
+			}
+			case 'delete':
+				if (!entries?.has(key)) {
+					return {};
+				}
+				state.used -= sizeOf(key, entries.get(key));
+				entries.delete(key);
+				break;
+			case 'clear':
+				for (const [k, v] of entries ?? []) {
+					state.used -= sizeOf(k, v);
+				}
+				state.data.delete(area);
+				break;
+		}
+		this.#store.write(origin, { method, area, key, value });
+		return {};
+	}
+
+	#put(state, area, key, value) {
+		if (!state.data.has(area)) {
+			state.data.set(area, new Map());
+		}
+		const entries = state.data.get(area);
+		if (entries.has(key)) {
+			state.used -= sizeOf(key, entries.get(key));
+		}
+		entries.set(key, value);
+		state.used += sizeOf(key, value);
 	}
 
 	#close(client) {

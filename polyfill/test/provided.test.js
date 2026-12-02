@@ -276,3 +276,122 @@ describe('BroadcastChannel', () => {
 		expect(received).toEqual([]);
 	});
 });
+
+describe('storage', () => {
+	it('is installed with the KV Storage shape: a default area and StorageArea', async () => {
+		let seen;
+		await page(new ScriptServices(), origin(), (g) => {
+			seen = [g.storage instanceof g.StorageArea, ...['get', 'set', 'delete', 'clear', 'keys', 'values', 'entries'].map((name) => typeof g.storage[name]), typeof g.storage[Symbol.asyncIterator]];
+		});
+		expect(seen).toEqual([true, 'function', 'function', 'function', 'function', 'function', 'function', 'function', 'function']);
+	});
+
+	it('sets, gets, deletes, iterates in key order, and clears', async () => {
+		const services = new ScriptServices();
+		let results;
+		await page(services, origin(), async (g) => {
+			const { storage } = g;
+			const collect = async (iterable) => {
+				const all = [];
+				for await (const item of iterable) {
+					all.push(item);
+				}
+				return all;
+			};
+			results = {
+				missing: await storage.get('a'),
+				set: await storage.set('b', { n: [1, true, null] }),
+			};
+			await storage.set('a', 'first');
+			results.got = await storage.get('b');
+			results.keys = await collect(storage.keys());
+			results.values = await collect(storage.values());
+			results.entries = await collect(storage);
+			await storage.set('a', undefined);
+			results.afterUndefined = await collect(storage.keys());
+			await storage.delete('b');
+			results.afterDelete = await storage.get('b');
+			await storage.set('c', 1);
+			await storage.clear();
+			results.afterClear = await collect(storage.keys());
+		});
+		await until(() => results?.afterClear);
+		expect(results).toEqual({
+			missing: undefined,
+			set: undefined,
+			got: { n: [1, true, null] },
+			keys: ['a', 'b'],
+			values: ['first', { n: [1, true, null] }],
+			entries: [['a', 'first'], ['b', { n: [1, true, null] }]],
+			afterUndefined: ['b'],
+			afterDelete: undefined,
+			afterClear: [],
+		});
+	});
+
+	it('rejects keys that aren\'t strings, values JSON can\'t carry, and writes over the quota', async () => {
+		const services = new ScriptServices({ quota: 20 });
+		let errors;
+		await page(services, origin(), async (g) => {
+			const name = (promise) => promise.then(() => 'ok', (error) => `${error.constructor === g.DOMException || error instanceof DOMException ? 'DOMException' : error.constructor.name}:${error.name}`);
+			errors = await Promise.all([
+				name(g.storage.set(1, 'x')),
+				name(g.storage.get({})),
+				name(g.storage.set('k', new Date())),
+				name(g.storage.set('k', 1n)),
+				name(g.storage.set('k', 'x'.repeat(30))),
+				name(g.storage.set('k', 'fits')),
+			]);
+		});
+		await until(() => errors);
+		expect(errors).toEqual(['DOMException:DataError', 'DOMException:DataError', 'DOMException:DataCloneError', 'DOMException:DataCloneError', 'DOMException:QuotaExceededError', 'ok']);
+	});
+
+	it('keeps named areas apart, and shares them with other pages of the origin, not other origins', async () => {
+		const services = new ScriptServices();
+		let written = false;
+		await page(services, origin('one'), async (g) => {
+			await g.storage.set('k', 'default');
+			await new g.StorageArea('settings').set('k', 'settings');
+			written = true;
+		});
+		await until(() => written);
+		let seen;
+		await page(services, origin('two'), async (g) => {
+			seen = [await g.storage.get('k'), await new g.StorageArea('settings').get('k'), await new g.StorageArea('other').get('k')];
+		});
+		let elsewhere = null;
+		await page(services, 'https://other.example/', async (g) => {
+			elsewhere = await g.storage.get('k');
+		});
+		await until(() => seen && elsewhere !== null);
+		expect(seen).toEqual(['default', 'settings', undefined]);
+		expect(elsewhere).toBeUndefined();
+	});
+
+	it('keeps what the store keeps, across user agents', async () => {
+		const records = new Map();
+		const store = {
+			load: async (origin) => [...records].filter(([key]) => key.startsWith(`${origin} `)).map(([key, value]) => [...key.split(' ').slice(1), value]),
+			write: (origin, { method, area, key, value }) => {
+				if (method === 'set') {
+					records.set(`${origin} ${area} ${key}`, value);
+				} else if (method === 'delete') {
+					records.delete(`${origin} ${area} ${key}`);
+				}
+			},
+		};
+		let done = false;
+		await page(new ScriptServices({ store }), origin(), async (g) => {
+			await g.storage.set('kept', [1, 2]);
+			done = true;
+		});
+		await until(() => done);
+		let seen;
+		await page(new ScriptServices({ store }), origin(), async (g) => {
+			seen = await g.storage.get('kept');
+		});
+		await until(() => seen);
+		expect(seen).toEqual([1, 2]);
+	});
+});

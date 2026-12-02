@@ -6,7 +6,7 @@ import { HypermapList, HypermapMap, isControl } from './nodes.js';
 import { activationRequest, capabilityFor, parseResource } from './resource.js';
 import { createIframeRealm } from './sandbox/frame.js';
 import { ScriptHost } from './scripts.js';
-import { ScriptServices } from './services.js';
+import { ScriptServices, defaultStore } from './services.js';
 
 const mediaType = 'application/vnd.hypermap+json';
 
@@ -32,7 +32,7 @@ export class HypermapUserAgent {
 	#options;
 	// Locks and broadcast channels for scripts, shared by this user agent's
 	// frames, by origin.
-	#services = new ScriptServices();
+	#services = new ScriptServices({ store: defaultStore() });
 
 	static {
 		servicesOf = (agent) => agent.#services;

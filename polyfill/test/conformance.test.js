@@ -5,10 +5,12 @@ import operations from '../../conformance/operations.json' with { type: 'json' }
 import parse from '../../conformance/parse.json' with { type: 'json' };
 import pointer from '../../conformance/pointer.json' with { type: 'json' };
 import resolve from '../../conformance/resolve.json' with { type: 'json' };
+import storage from '../../conformance/storage.json' with { type: 'json' };
 import { Hypermap, HypermapList, HypermapMap, HypermapNode } from '../src/index.js';
 import { encode } from '../src/nodes.js';
 import { parsePointer } from '../src/pointer.js';
 import { activationRequest, capabilityFor, parseResource } from '../src/resource.js';
+import { ScriptServices } from '../src/services.js';
 import { applyOp } from '../src/sync.js';
 
 const errorName = (fn) => {
@@ -115,6 +117,46 @@ describe('conformance: activation', () => {
 			}
 			const request = activationRequest(hypermap.node(testCase.control), testCase.url, capabilities);
 			same(request, testCase.request);
+		});
+	}
+});
+
+describe('conformance: storage', () => {
+	for (const { name, steps } of storage.cases) {
+		it(name, async () => {
+			const services = new ScriptServices({ quota: storage.quota });
+			const realms = new Map();
+			const realm = (origin) => {
+				if (!realms.has(origin)) {
+					const answers = [];
+					realms.set(origin, { answers, handle: services.connect(origin, (message) => answers.push(message)) });
+				}
+				return realms.get(origin);
+			};
+			let nextId = 0;
+			for (const step of steps) {
+				const { answers, handle } = realm(step.origin ?? 'https://a.example');
+				const requestId = nextId++;
+				const before = answers.length;
+				expect(handle.receive({ type: 'storage', requestId, ...step.request })).toBe(true);
+				// Answers may take a turn of the event loop, for the backing store.
+				await new Promise((resolve) => setTimeout(resolve, 0));
+				await services.idle();
+				if (step.ignored) {
+					expect(answers.length).toBe(before);
+					continue;
+				}
+				expect(answers.slice(before)).toHaveLength(1);
+				const answer = answers[before];
+				expect(answer.type).toBe('storage-result');
+				expect(answer.requestId).toBe(requestId);
+				if (step.error) {
+					expect(answer.error?.name).toBe(step.error);
+				} else {
+					expect(answer.error).toBeUndefined();
+					same(answer.value, step.value);
+				}
+			}
 		});
 	}
 });

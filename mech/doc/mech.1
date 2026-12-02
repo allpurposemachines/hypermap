@@ -5,7 +5,7 @@
 .nh
 .ad l
 .\" Begin generated content:
-.TH "mech" "1" "2026-12-01"
+.TH "mech" "1" "2026-12-02"
 .PP
 .SH NAME
 .PP
@@ -221,6 +221,13 @@ Default: \fI/tmp/mech.\&sock\fR
 \fBMECH_PID_PATH\fR
 .RS 4
 Path to the daemon PID file.\& Default: \fI/tmp/mech.\&pid\fR
+.PP
+.RE
+\fBMECH_STORAGE_PATH\fR
+.RS 4
+Directory where scripts'\& storage is kept, a JSON file per origin.\&
+Default: \fI$XDG_DATA_HOME/mech/storage\fR, or
+\fI~/.\&local/share/mech/storage\fR.\&
 .PP
 .RE
 .SH EXAMPLES

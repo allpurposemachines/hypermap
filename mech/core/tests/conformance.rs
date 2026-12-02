@@ -155,3 +155,55 @@ fn activation() {
 	}
 	report.finish("activation");
 }
+
+#[test]
+fn storage() {
+	use std::cell::RefCell;
+	use std::collections::HashMap;
+	use std::rc::Rc;
+
+	use mech_core::services::{MemoryStore, ServiceClient, Services};
+
+	let suite = suite("storage.json");
+	let quota = suite["quota"].as_u64().unwrap() as usize;
+	let mut report = Report(vec![]);
+	for case in suite["cases"].as_array().unwrap() {
+		let name = case["name"].as_str().unwrap();
+		let services = Rc::new(Services::with_storage(1000, quota, Rc::new(MemoryStore)));
+		type Answers = Rc<RefCell<Vec<Value>>>;
+		let mut realms: HashMap<String, (ServiceClient, Answers)> = HashMap::new();
+		for (index, step) in case["steps"].as_array().unwrap().iter().enumerate() {
+			let origin = step.get("origin").and_then(Value::as_str).unwrap_or("https://a.example").to_string();
+			let (client, answers) = realms.entry(origin.clone()).or_insert_with(|| {
+				let answers = Rc::new(RefCell::new(vec![]));
+				let sink = answers.clone();
+				(services.connect(origin, Box::new(move |message| sink.borrow_mut().push(message))), answers)
+			});
+			let mut request = Map::new();
+			request.insert("type".into(), json!("storage"));
+			request.insert("requestId".into(), json!(index));
+			request.extend(step["request"].as_object().unwrap().clone());
+			let before = answers.borrow().len();
+			assert!(client.receive(&Value::Object(request)), "{name}: step {index} not taken");
+			let label = format!("{name}, step {index}");
+			let new: Vec<Value> = answers.borrow()[before..].to_vec();
+			if step["ignored"] == json!(true) {
+				report.check(&label, &json!(new), &json!([]));
+				continue;
+			}
+			let [answer] = new.as_slice() else {
+				report.check(&label, &json!(new), &json!("one answer"));
+				continue;
+			};
+			report.check(&format!("{label} type"), &answer["type"], &json!("storage-result"));
+			report.check(&format!("{label} id"), &answer["requestId"], &json!(index));
+			if let Some(error) = step.get("error") {
+				report.check(&label, &answer["error"]["name"], error);
+			} else {
+				report.check(&format!("{label} error"), answer.get("error").unwrap_or(&Value::Null), &Value::Null);
+				report.check(&label, answer.get("value").unwrap_or(&json!({ "absent": true })), step.get("value").unwrap_or(&json!({ "absent": true })));
+			}
+		}
+	}
+	report.finish("storage");
+}

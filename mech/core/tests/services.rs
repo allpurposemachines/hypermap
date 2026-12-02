@@ -128,3 +128,33 @@ fn caps_how_many_locks_and_channels_a_realm_can_have() {
 	other.send(json!({ "type": "channel-post", "channelId": 1, "data": "x" }));
 	assert_eq!(r.types().iter().filter(|t| *t == "channel-message").count(), 2);
 }
+
+#[test]
+fn a_file_store_keeps_storage_across_user_agents_one_file_per_origin() {
+	use mech_core::services::FileStore;
+	let dir = std::env::temp_dir().join(format!("mech-storage-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&dir);
+	{
+		let services = Rc::new(Services::with_storage(1000, 1000, Rc::new(FileStore::new(dir.clone()))));
+		let a = realm(&services, "https://a.example");
+		a.send(json!({ "type": "storage", "requestId": 1, "method": "set", "area": "default", "key": "k", "value": { "kept": [1, 2] } }));
+		a.send(json!({ "type": "storage", "requestId": 2, "method": "set", "area": "default", "key": "gone", "value": 1 }));
+		a.send(json!({ "type": "storage", "requestId": 3, "method": "delete", "area": "default", "key": "gone" }));
+		a.send(json!({ "type": "storage", "requestId": 4, "method": "set", "area": "cleared", "key": "x", "value": 1 }));
+		a.send(json!({ "type": "storage", "requestId": 5, "method": "clear", "area": "cleared" }));
+		let b = realm(&services, "http://b.example:8080");
+		b.send(json!({ "type": "storage", "requestId": 1, "method": "set", "area": "default", "key": "k", "value": "b" }));
+	}
+	let mut files: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+	files.sort();
+	assert_eq!(files, vec!["http%3A%2F%2Fb.example%3A8080.json", "https%3A%2F%2Fa.example.json"]);
+	let services = Rc::new(Services::with_storage(1000, 1000, Rc::new(FileStore::new(dir.clone()))));
+	let a = realm(&services, "https://a.example");
+	a.send(json!({ "type": "storage", "requestId": 1, "method": "entries", "area": "default" }));
+	a.send(json!({ "type": "storage", "requestId": 2, "method": "keys", "area": "cleared" }));
+	assert_eq!(*a.received.borrow(), vec![
+		json!({ "type": "storage-result", "requestId": 1, "value": [["k", { "kept": [1, 2] }]] }),
+		json!({ "type": "storage-result", "requestId": 2, "value": [] }),
+	]);
+	let _ = std::fs::remove_dir_all(&dir);
+}

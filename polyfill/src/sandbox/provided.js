@@ -1,8 +1,8 @@
 // The APIs the user agent provides to scripts (#37), in the realm: the Web
-// Locks API (navigator.locks) and BroadcastChannel, with the web's shapes,
-// carried over the realm's port. The user agent scopes them to the
-// resource's origin. Messages are JSON, so BroadcastChannel carries JSON
-// values.
+// Locks API (navigator.locks), BroadcastChannel, and storage with the shape
+// of the KV Storage proposal (storage and StorageArea), carried over the
+// realm's port. The user agent scopes them to the resource's origin.
+// Messages are JSON, so BroadcastChannel and storage carry JSON values.
 
 const token = Symbol('provided');
 
@@ -31,6 +31,8 @@ export const createProvided = ({ post, DOMException, EventTarget, Event, Message
 	const requests = new Map();
 	const queries = new Map();
 	const channels = new Map();
+	const storageRequests = new Map();
+	let nextStorage = 0;
 	let nextLock = 0;
 	let nextQuery = 0;
 	let nextChannel = 0;
@@ -201,12 +203,86 @@ export const createProvided = ({ post, DOMException, EventTarget, Event, Message
 		}
 	}
 
+	// Storage: an async key-value store per named area, as in the KV Storage
+	// proposal, with string keys and JSON values.
+	const storageRequest = (method, area, key, value) => new Promise((resolve, reject) => {
+		const requestId = nextStorage++;
+		storageRequests.set(requestId, { resolve, reject });
+		post({ type: 'storage', requestId, method, area, key, value });
+	});
+	const checkKey = (key) => {
+		if (typeof key !== 'string') {
+			throw new DOMException('Storage keys must be strings', 'DataError');
+		}
+	};
+
+	class StorageArea {
+		#name;
+
+		constructor(name) {
+			if (arguments.length === 0) {
+				throw new TypeError("Failed to construct 'StorageArea': 1 argument required, but only 0 present.");
+			}
+			this.#name = String(name);
+		}
+
+		async get(key) {
+			checkKey(key);
+			return storageRequest('get', this.#name, key);
+		}
+
+		async set(key, value) {
+			checkKey(key);
+			if (value === undefined) {
+				return this.delete(key);
+			}
+			if (!isJsonValue(value)) {
+				throw new DOMException('Stored values must be JSON values', 'DataCloneError');
+			}
+			await storageRequest('set', this.#name, key, value);
+			return undefined;
+		}
+
+		async delete(key) {
+			checkKey(key);
+			await storageRequest('delete', this.#name, key);
+			return undefined;
+		}
+
+		async clear() {
+			await storageRequest('clear', this.#name);
+			return undefined;
+		}
+
+		async* keys() {
+			yield* await storageRequest('keys', this.#name);
+		}
+
+		async* values() {
+			for (const [, value] of await storageRequest('entries', this.#name)) {
+				yield value;
+			}
+		}
+
+		async* entries() {
+			yield* await storageRequest('entries', this.#name);
+		}
+
+		[Symbol.asyncIterator]() {
+			return this.entries();
+		}
+
+		get [Symbol.toStringTag]() {
+			return 'StorageArea';
+		}
+	}
+
 	const message = (data) => (typeof MessageEvent === 'function'
 		? new MessageEvent('message', { data })
 		: Object.assign(new Event('message'), { data }));
 
 	// Messages from the user agent for these APIs; returns whether it was one.
-	const receive = ({ type, lockId, queryId, channelId, data, held, pending }) => {
+	const receive = ({ type, lockId, queryId, channelId, data, held, pending, requestId, value, error }) => {
 		switch (type) {
 			case 'lock-granted':
 			case 'lock-unavailable': {
@@ -240,10 +316,20 @@ export const createProvided = ({ post, DOMException, EventTarget, Event, Message
 			case 'channel-message':
 				channels.get(channelId)?.dispatchEvent(message(data));
 				return true;
+			case 'storage-result': {
+				const request = storageRequests.get(requestId);
+				storageRequests.delete(requestId);
+				if (error) {
+					request?.reject(new DOMException(String(error.message ?? ''), String(error.name ?? 'Error')));
+				} else {
+					request?.resolve(value);
+				}
+				return true;
+			}
 			default:
 				return false;
 		}
 	};
 
-	return { Lock, LockManager, BroadcastChannel, locks: new LockManager(token), receive };
+	return { Lock, LockManager, BroadcastChannel, StorageArea, locks: new LockManager(token), storage: new StorageArea('default'), receive };
 };

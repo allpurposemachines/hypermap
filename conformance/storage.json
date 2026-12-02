@@ -1,0 +1,75 @@
+{
+	"description": "The user agent's side of script storage: `storage` requests (see spec/realm-protocol.md) and what each answers. Each case starts with empty storage and a quota of `quota` per origin. A step sends `request` (without `type` and `requestId`) from a realm of `origin` (default https://a.example), and expects the answer's `value` (absent when the step has none), or `error`, a DOMException name. `ignored: true` means the request is malformed and gets no answer at all.",
+	"quota": 100,
+	"cases": [
+		{
+			"name": "sets, gets and deletes",
+			"steps": [
+				{ "request": { "method": "get", "area": "default", "key": "a" } },
+				{ "request": { "method": "set", "area": "default", "key": "a", "value": { "n": [1, true, null] } } },
+				{ "request": { "method": "get", "area": "default", "key": "a" }, "value": { "n": [1, true, null] } },
+				{ "request": { "method": "set", "area": "default", "key": "a", "value": "replaced" } },
+				{ "request": { "method": "get", "area": "default", "key": "a" }, "value": "replaced" },
+				{ "request": { "method": "delete", "area": "default", "key": "a" } },
+				{ "request": { "method": "get", "area": "default", "key": "a" } },
+				{ "request": { "method": "delete", "area": "default", "key": "never" } }
+			]
+		},
+		{
+			"name": "lists keys and entries in code unit order",
+			"steps": [
+				{ "request": { "method": "set", "area": "default", "key": "b", "value": 2 } },
+				{ "request": { "method": "set", "area": "default", "key": "a", "value": 1 } },
+				{ "request": { "method": "set", "area": "default", "key": "😀", "value": "astral" } },
+				{ "request": { "method": "set", "area": "default", "key": "Ａ", "value": "fullwidth" } },
+				{ "request": { "method": "set", "area": "default", "key": "", "value": "empty" } },
+				{ "request": { "method": "keys", "area": "default" }, "value": ["", "a", "b", "😀", "Ａ"] },
+				{ "request": { "method": "entries", "area": "default" }, "value": [["", "empty"], ["a", 1], ["b", 2], ["😀", "astral"], ["Ａ", "fullwidth"]] }
+			]
+		},
+		{
+			"name": "keeps areas apart, and clears one",
+			"steps": [
+				{ "request": { "method": "set", "area": "default", "key": "k", "value": "default" } },
+				{ "request": { "method": "set", "area": "other", "key": "k", "value": "other" } },
+				{ "request": { "method": "get", "area": "other", "key": "k" }, "value": "other" },
+				{ "request": { "method": "clear", "area": "other" } },
+				{ "request": { "method": "keys", "area": "other" }, "value": [] },
+				{ "request": { "method": "get", "area": "default", "key": "k" }, "value": "default" }
+			]
+		},
+		{
+			"name": "keeps origins apart",
+			"steps": [
+				{ "request": { "method": "set", "area": "default", "key": "k", "value": "a" } },
+				{ "origin": "https://b.example", "request": { "method": "get", "area": "default", "key": "k" } },
+				{ "origin": "https://b.example", "request": { "method": "keys", "area": "default" }, "value": [] },
+				{ "origin": "https://b.example", "request": { "method": "set", "area": "default", "key": "k", "value": "b" } },
+				{ "request": { "method": "get", "area": "default", "key": "k" }, "value": "a" }
+			]
+		},
+		{
+			"name": "limits each origin to its quota, counting keys and values as JSON text in code units",
+			"steps": [
+				{ "request": { "method": "set", "area": "default", "key": "aaaa", "value": "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123" } },
+				{ "request": { "method": "set", "area": "default", "key": "b", "value": 1 }, "error": "QuotaExceededError" },
+				{ "request": { "method": "get", "area": "default", "key": "b" } },
+				{ "request": { "method": "set", "area": "default", "key": "aaaa", "value": "short" } },
+				{ "request": { "method": "set", "area": "other", "key": "b", "value": 1 } },
+				{ "origin": "https://b.example", "request": { "method": "set", "area": "default", "key": "aaaa", "value": "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123" } }
+			]
+		},
+		{
+			"name": "answers bad requests with errors, and ignores malformed ones",
+			"steps": [
+				{ "request": { "method": "set", "area": "default", "key": 1, "value": 1 }, "error": "DataError" },
+				{ "request": { "method": "get", "area": "default", "key": ["a"] }, "error": "DataError" },
+				{ "request": { "method": "set", "area": "default", "key": "a" }, "error": "DataError" },
+				{ "request": { "method": "get", "area": 5, "key": "a" }, "error": "DataError" },
+				{ "request": { "method": "drop", "area": "default" }, "error": "NotSupportedError" },
+				{ "request": { "method": "keys", "area": "default", "requestId": -1 }, "ignored": true },
+				{ "request": { "method": "keys", "area": "default", "requestId": "x" }, "ignored": true }
+			]
+		}
+	]
+}

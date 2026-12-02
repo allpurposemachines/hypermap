@@ -8,8 +8,9 @@ says otherwise, it applies to both.
 
 ## Implementation gaps
 
-- **Storage:** scripts don't yet get storage scoped to the resource's origin
-  (#37); they have `navigator.locks` and `BroadcastChannel` (Mech too).
+- **Storage across tabs (polyfill):** user agents in one page share their
+  storage, but each page keeps a copy of what it has read from IndexedDB, so
+  a page in another tab sees another's writes only once it's reloaded.
 - **Sandbox URL (polyfill):** sandboxes are `data:` URLs (`srcdoc` in Chromium); the option to load them from
   a separate site for process isolation outside Chrome isn't implemented (#38).
 - **The page's origin (polyfill):** a script can't learn the embedding page's

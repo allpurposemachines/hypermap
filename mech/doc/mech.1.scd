@@ -170,6 +170,11 @@ market/
 *MECH_PID_PATH*
 	Path to the daemon PID file. Default: _/tmp/mech.pid_
 
+*MECH_STORAGE_PATH*
+	Directory where scripts' storage is kept, a JSON file per origin.
+	Default: _$XDG_DATA_HOME/mech/storage_, or
+	_~/.local/share/mech/storage_.
+
 # EXAMPLES
 
 Start the daemon and open a resource:

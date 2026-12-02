@@ -84,12 +84,12 @@ Errors are `{ name, message }`. The realm turns `TypeError`, `RangeError` and
 
 ### Provided APIs
 
-`navigator.locks` and `BroadcastChannel` (see the spec's Script Isolation)
-use messages of their own. The user agent keeps their state, shared by every
-realm of every open resource with the same origin; ids are chosen by the
-realm, unique within it. When a realm goes away, or the resource it runs for
-does, its locks are released, its queued requests dropped and its channels
-closed.
+`navigator.locks`, `BroadcastChannel` and `storage` (see the spec's Script
+Isolation) use messages of their own. The user agent keeps their state,
+shared by every realm of every open resource with the same origin; ids are
+chosen by the realm, unique within it. When a realm goes away, or the
+resource it runs for does, its locks are released, its queued requests
+dropped and its channels closed. Storage is kept beyond that, by origin.
 
 | From | `type` | Members | Meaning |
 |---|---|---|---|
@@ -105,12 +105,21 @@ closed.
 | realm | `channel-post` | `channelId`, `data` | Post `data` to the other channels with the name. |
 | realm | `channel-close` | `channelId` | Close a channel. |
 | agent | `channel-message` | `channelId`, `data` | A message for an open channel. |
+| realm | `storage` | `requestId`, `method`, `area`, `key`?, `value`? | A storage request: `method` is `get`, `set`, `delete` (with `key`, and `value` for `set`), `clear`, `keys` or `entries`. |
+| agent | `storage-result` | `requestId`, `value`? or `error` | The answer: the value for `get` (absent if there's none), the list of keys or of `[key, value]` pairs in key order, or nothing for a write. |
 
 A request is granted when no request for the name is queued ahead of it and
 no held lock conflicts (an exclusive lock conflicts with any other); queued
 requests are granted in order as locks are released. A stealing request takes
 the lock at once, and every holder gets `lock-stolen`. The user agent caps how
 many locks and channels a realm can have.
+
+The user agent answers every `storage` request with a valid `requestId`, in
+the order they arrive for the origin, with an error if it's malformed: a
+`DataError` for a key or area that isn't a string or a `set` without a
+value, `NotSupportedError` for an unknown method, and `QuotaExceededError`
+for a write over the origin's quota, which stores nothing. The cases in
+`conformance/storage.json` pin this down.
 
 A realm flushes its pending operations before each `act`, so the user agent
 applies the script's earlier writes first. The user agent flushes its pending
@@ -172,7 +181,7 @@ send anything. A user agent:
 - presents a capability only when the control's `href` and `method` are those
   it was issued with;
 - accepts lock and channel messages only for the realm's own ids, and keeps
-  each realm to its resource's origin;
+  each realm to its resource's origin, for storage too;
 - never sends capabilities, keys or the client's state into a realm.
 
 A user agent also waits a bounded time (5 seconds) for an `event-result`,

@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use mech_core::frame::Frame;
 use mech_core::page::PageOptions;
+use mech_core::services::{FileStore, Services};
 use mech_realm_v8::V8RealmHost;
 use serde_json::{Map, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -15,7 +16,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::Notify;
 
 use crate::http::Http;
-use crate::{DaemonCommand, DaemonError, DaemonOk, DaemonReply, cleanup, format_view, pid_path, pointer, read_value, socket_path};
+use crate::{DaemonCommand, DaemonError, DaemonOk, DaemonReply, cleanup, format_view, pid_path, pointer, read_value, socket_path, storage_path};
 
 /// How long open and use wait for a new resource's scripts to start.
 const LOAD_WAIT: Duration = Duration::from_secs(3);
@@ -48,7 +49,10 @@ async fn serve() -> std::io::Result<()> {
 		tabs: RefCell::new(vec![]),
 		http: Rc::new(Http::new()),
 		realms: Rc::new(V8RealmHost::new()),
-		options: PageOptions::default(),
+		options: PageOptions {
+			services: Rc::new(Services::with_storage(1000, 5_000_000, Rc::new(FileStore::new(storage_path())))),
+			..PageOptions::default()
+		},
 		shutdown: Notify::new(),
 	});
 	loop {

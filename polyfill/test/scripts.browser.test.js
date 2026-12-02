@@ -245,6 +245,34 @@ describe('scripts in sandboxes', () => {
 		two.close();
 	});
 
+	it('keep storage for their origin in the page\'s IndexedDB, across user agents', async () => {
+		const key = `k${Math.random()}`;
+		const script = await scriptURL(`export const start = async (hypermap) => {
+			const key = hypermap.root.at('key').value;
+			if (hypermap.root.at('write').value) {
+				await storage.set(key, { at: 'first' });
+			}
+			hypermap.root.set('read', (await storage.get(key)) ?? 'nothing');
+		};`);
+		const first = await openWith({ '#': { scripts: [script] }, key, write: true });
+		await until(() => first.hypermap.node('/read'));
+		first.close();
+		const second = await openWith({ '#': { scripts: [script] }, key, write: false });
+		await until(() => second.hypermap.node('/read'));
+		expect(second.hypermap.node('/read').toSource()).toEqual({ at: 'first' });
+		second.close();
+		const records = await new Promise((resolve, reject) => {
+			const request = indexedDB.open('hypermap-script-storage');
+			request.onsuccess = () => {
+				const get = request.result.transaction('entries').objectStore('entries').getAllKeys();
+				get.onsuccess = () => resolve(get.result);
+				get.onerror = () => reject(get.error);
+			};
+			request.onerror = () => reject(request.error);
+		});
+		expect(records).toContainEqual([new URL(script).origin, 'default', key]);
+	});
+
 	it('are stopped and their sandboxes removed on navigation and close', async () => {
 		const script = await scriptURL('export const start = () => {};');
 		const next = await define({ body: {} });
