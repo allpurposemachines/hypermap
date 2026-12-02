@@ -10,8 +10,12 @@ says otherwise, it applies to both.
 
 - **Storage:** scripts don't yet get storage scoped to the resource's origin
   (#37); they have `navigator.locks` and `BroadcastChannel` (Mech too).
-- **Sandbox URL (polyfill):** sandboxes are always `data:` URLs; the option to load them from
+- **Sandbox URL (polyfill):** sandboxes are `data:` URLs (`srcdoc` in Chromium); the option to load them from
   a separate site for process isolation outside Chrome isn't implemented (#38).
+- **The page's origin (polyfill):** a script can't learn the embedding page's
+  URL, but every engine reveals its origin through `location.ancestorOrigins`
+  (see the polyfill's README). The page's requests to the service carry it
+  anyway, in their `Origin` header.
 - **`location` in realms (polyfill):** a browser realm is a document, so it still has a
   `location` (the sandbox's own `data:` URL) and `history`. They only reach
   the sandbox: assigning to them breaks that script's realm, but can't
@@ -31,10 +35,9 @@ says otherwise, it applies to both.
 
 ## Mech
 
-- **Network APIs in realms:** Mech's V8 realms have the web APIs of
-  `deno_web` (events, timers, `URL`, encoding, `structuredClone`) but not
-  yet `fetch()`, `WebSocket` or `EventSource`, so the spec's limits on
-  scripts' connections have nothing to apply to yet (#42).
+- **Connections from realms:** Mech's V8 realms have `fetch()`, limited to
+  the resource's and the script's origins, but not yet `WebSocket` or
+  `EventSource` (#42).
 - **Resource hints:** `prefetch`, `preload` and `preconnect` are ignored,
   which the spec allows, since they're hints.
 - **Deep nesting:** resources nested more than 128 levels deep fail to

@@ -66,6 +66,8 @@ themselves differ:
 | **Script sandboxes in their own process** | Yes | No: sandboxes share the page's process | No: no site isolation yet |
 | **`document.cookie` in a sandbox** | Throws `SecurityError` | Throws `SecurityError` | Returns `""` |
 | **Prompt before a public page reaches local or private addresses** | Yes (142+) | Yes (153+) | No |
+| **Sandbox documents** | `about:srcdoc` | `data:` URLs | `data:` URLs |
+| **`location.ancestorOrigins` in a sandbox** | The page's origin, and its ancestors' | The same | The same |
 
 What the differences mean:
 
@@ -78,6 +80,19 @@ What the differences mean:
   this to Firefox, and is planned (see [#36](https://github.com/allpurposemachines/hypermap/issues/36)).
 - **Cookies.** Sandboxes have none in any engine. WebKit just reports an empty
   string rather than throwing.
+- **Sandbox documents.** Sandboxes are `data:` URLs, which share nothing
+  with the page. Chromium doesn't treat a `data:` document as a secure
+  context, which would leave scripts without `crypto.subtle`, so there they're
+  `srcdoc` documents instead. The polyfill checks this once, in a probe frame,
+  rather than by browser name, and uses `srcdoc` only where it's a secure
+  context with no referrer (Firefox gives `srcdoc` documents the page's URL
+  as their referrer). Either way, scripts can't read the page's URL.
+- **Ancestor origins.** In every engine, a script can learn the origin (never
+  the path or query) of the page using the polyfill, from
+  `location.ancestorOrigins`. The HTML spec hides it from frames with no
+  referrer, but only Chromium does, and only for `data:` documents. It
+  tells the service nothing new: the page's own requests to it carry the same
+  origin in their `Origin` header.
 - **Local networks.** Where browsers ask before a public page talks to local
   or private addresses, a page using the polyfill to reach an intranet service
   triggers that prompt once. Scripts in sandboxes can't reach the local network

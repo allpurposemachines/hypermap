@@ -11,6 +11,17 @@ Abstract: This specification defines HyperMap, a JSON-based hypermedia format fo
 Markup Shorthands: markdown yes, dfn yes
 </pre>
 
+<pre class=biblio>
+{
+	"ECMA-429": {
+		"title": "Minimum Common Web API",
+		"href": "https://ecma-international.org/publications-and-standards/standards/ecma-429/",
+		"publisher": "Ecma International",
+		"date": "December 2025"
+	}
+}
+</pre>
+
 <pre class='link-defaults'>
 spec:dom; type:interface; text:EventTarget
 spec:dom; type:interface; text:Event
@@ -1145,11 +1156,26 @@ make it alone. That keeps every way to change state visible in the tree,
 which matters most for clients that aren't people.
 </div>
 
-Scripts have the APIs of their realm that involve no origin, such as timers,
-{{SubtleCrypto}}, `fetch()` and {{WebSocket}}. User agents also provide APIs
-scoped to the resource's origin, with the web's interfaces, shared by every
-instance of every script in every open resource of that origin in the user
-agent:
+A realm's global object has at least the Minimum Common Web API
+[[ECMA-429]], the web platform APIs that browsers and server runtimes share,
+such as `fetch()`, {{URL/URL()|URL}}, streams, {{SubtleCrypto}} and timers, with
+`navigator.userAgent` naming the user agent, and `error` and
+`unhandledrejection` events on the global object for uncaught errors. An
+uncaught error is reported, but doesn't end the realm. Scripts may also have
+other APIs of their realm that involve no origin, such as {{WebSocket}}; a
+browser's realms, being documents, have many more.
+
+<div class="note">
+The conformance suite lists exactly what every realm must have, and what it
+must not (`conformance/globals.json`). Aiming at the Minimum Common Web API,
+rather than at a browser's window or worker, means a script written for a
+HyperMap realm also runs in any server runtime that implements it, and needs
+nothing a native user agent can't provide without a browser engine.
+</div>
+
+User agents also provide APIs scoped to the resource's origin, with the web's
+interfaces where the web has one, shared by every instance of every script in
+every open resource of that origin in the user agent:
 
 * `navigator.locks`, the Web Locks API [[web-locks]], with lock names scoped
     to the resource's origin. When a resource goes away, the locks its

@@ -10,6 +10,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use deno_core::{JsRuntime, OpState, RuntimeOptions, op2, v8};
+use deno_permissions::{Permissions, PermissionsContainer, PermissionsOptions, RuntimePermissionDescriptorParser};
 use mech_core::realm::{RealmChannel, RealmHost};
 use mech_core::{Error, ErrorName};
 use serde_json::Value;
@@ -37,13 +38,54 @@ async fn op_realm_receive(state: Rc<RefCell<OpState>>) -> Option<String> {
 	message.map(|message| message.to_string())
 }
 
+// deno_fetch loads deno_net's TLS helpers, which realms never use.
+deno_core::extension!(deno_net, lazy_loaded_js = [dir "src/deno_net", "02_tls.js"]);
+
 deno_core::extension!(
 	mech_realm,
-	deps = [deno_webidl, deno_web],
+	deps = [deno_webidl, deno_web, deno_net, deno_fetch, deno_crypto],
 	ops = [op_realm_post, op_realm_receive],
 	esm_entry_point = "ext:mech_realm/globals.js",
 	esm = [dir "src", "globals.js"],
 );
+
+/// What a realm's navigator.userAgent and requests say it is.
+const USER_AGENT: &str = "Mech";
+
+/// The hosts a realm may fetch from, as host:port, from its allowed origins
+/// (the resource's and the script's). Opaque origins allow nothing.
+fn allowed_hosts(origins: &[String]) -> Vec<String> {
+	origins
+		.iter()
+		.filter_map(|origin| Url::parse(origin).ok())
+		.filter(|url| matches!(url.scheme(), "http" | "https"))
+		.filter_map(|url| Some(format!("{}:{}", url.host_str()?, url.port_or_known_default()?)))
+		.collect()
+}
+
+/// Permissions that let fetch() reach only `hosts`, and nothing else of
+/// Deno's (files, environment, subprocesses) at all.
+fn network(hosts: Vec<String>) -> PermissionsContainer {
+	let parser = Arc::new(RuntimePermissionDescriptorParser::new(sys_traits::impls::RealSys));
+	// An empty allow list would allow every host.
+	let allow_net = if hosts.is_empty() { None } else { Some(hosts) };
+	let options = PermissionsOptions { allow_net, prompt: false, ..Default::default() };
+	let permissions = Permissions::from_options(parser.as_ref(), &options)
+		.unwrap_or_else(|_| Permissions::from_options(parser.as_ref(), &PermissionsOptions::default()).unwrap());
+	PermissionsContainer::new(parser, permissions)
+}
+
+/// Requests from a realm carry no credentials and come from an opaque
+/// origin: whatever the script set, they have `Origin: null` and no
+/// cookies, authorization or referrer, as from a sandboxed iframe.
+fn without_credentials(request: &mut http::Request<deno_fetch::ReqBody>) -> Result<(), deno_error::JsErrorBox> {
+	let headers = request.headers_mut();
+	for name in [http::header::COOKIE, http::header::REFERER, http::header::AUTHORIZATION, http::header::PROXY_AUTHORIZATION] {
+		headers.remove(name);
+	}
+	headers.insert(http::header::ORIGIN, http::HeaderValue::from_static("null"));
+	Ok(())
+}
 
 /// A realm's isolate, once it exists, so another thread can stop it.
 #[derive(Default)]
@@ -59,12 +101,20 @@ pub struct V8RealmHost {
 
 impl V8RealmHost {
 	pub fn new() -> Self {
+		// deno_fetch's TLS takes rustls's process-wide provider, which is
+		// ambiguous with both aws-lc-rs and ring linked in (reqwest brings
+		// ring, and picks it explicitly).
+		static PROVIDER: std::sync::Once = std::sync::Once::new();
+		PROVIDER.call_once(|| {
+			let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+		});
 		V8RealmHost::default()
 	}
 }
 
 impl RealmHost for V8RealmHost {
-	fn create(&self, script: &Url, _origins: &[String]) -> Result<RealmChannel, Error> {
+	fn create(&self, script: &Url, origins: &[String]) -> Result<RealmChannel, Error> {
+		let hosts = allowed_hosts(origins);
 		let (to_realm, inbox) = mpsc::unbounded_channel();
 		let (outbox, from_realm) = mpsc::unbounded_channel();
 		let (shutdown, shutdown_signal) = oneshot::channel::<()>();
@@ -76,7 +126,7 @@ impl RealmHost for V8RealmHost {
 			.name(format!("realm {script}"))
 			.spawn(move || {
 				let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-				runtime.block_on(run(http, inbox, outbox, shutdown_signal, thread_stopper));
+				runtime.block_on(run(http, hosts, inbox, outbox, shutdown_signal, thread_stopper));
 				let _ = done.send(());
 			})
 			.map_err(|error| Error::new(ErrorName::InvalidStateError, format!("Couldn't start a realm: {error}")))?;
@@ -94,25 +144,43 @@ impl RealmHost for V8RealmHost {
 
 async fn run(
 	http: reqwest::Client,
+	hosts: Vec<String>,
 	inbox: mpsc::UnboundedReceiver<Value>,
 	outbox: mpsc::UnboundedSender<Value>,
 	shutdown: oneshot::Receiver<()>,
 	stopper: Arc<Mutex<Stopper>>,
 ) {
-	let mut runtime = JsRuntime::new(RuntimeOptions {
+	// A realm that can't start says why, as a failed load.
+	let failed = |outbox: &mpsc::UnboundedSender<Value>, error: String| {
+		let _ = outbox.send(serde_json::json!({ "type": "loaded", "error": { "name": "Error", "message": format!("The script's realm couldn't start: {error}") } }));
+	};
+	let runtime = JsRuntime::try_new(RuntimeOptions {
 		module_loader: Some(Rc::new(loader::Loader::new(http))),
 		extensions: vec![
 			deno_webidl::deno_webidl::init(),
 			deno_web::deno_web::init(Arc::new(deno_web::BlobStore::default()), None, false, Default::default()),
+			deno_net::init(),
+			deno_fetch::deno_fetch::init(deno_fetch::Options {
+				user_agent: USER_AGENT.into(),
+				request_builder_hook: Some(without_credentials),
+				..Default::default()
+			}),
+			deno_crypto::deno_crypto::init(None),
 			mech_realm::init(),
 		],
 		..Default::default()
 	});
+	let mut runtime = match runtime {
+		Ok(runtime) => runtime,
+		Err(error) => return failed(&outbox, error.to_string()),
+	};
+	let errors = outbox.clone();
 	{
 		let state = runtime.op_state();
 		let mut state = state.borrow_mut();
 		state.put(Inbox(Rc::new(tokio::sync::Mutex::new(inbox))));
 		state.put(Outbox(outbox));
+		state.put(network(hosts));
 	}
 	{
 		let mut stopper = stopper.lock().unwrap();
@@ -122,8 +190,8 @@ async fn run(
 		stopper.handle = Some(runtime.v8_isolate().thread_safe_handle());
 	}
 	let source = format!("((realm) => {{\n{BOOTSTRAP}\n}})({REALM_SOURCE});");
-	if runtime.execute_script("<mech realm>", source).is_err() {
-		return;
+	if let Err(error) = runtime.execute_script("<mech realm>", source) {
+		return failed(&errors, error.to_string());
 	}
 	tokio::select! {
 		_ = runtime.run_event_loop(Default::default()) => {}

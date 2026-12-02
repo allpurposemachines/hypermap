@@ -5,10 +5,6 @@
 (() => {
 	const { core } = Deno;
 	const { op_realm_post, op_realm_receive } = core.ops;
-	// Uncaught errors in timers, microtasks and promises are reported, not
-	// fatal, as in a browser.
-	core.setReportExceptionCallback((error) => console?.error?.(error));
-	core.setUnhandledPromiseRejectionHandler(() => true);
 	const port = {
 		onmessage: null,
 		postMessage(message) {

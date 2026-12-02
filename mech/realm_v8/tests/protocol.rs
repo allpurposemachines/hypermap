@@ -75,7 +75,7 @@ async fn gives_scripts_the_hypermap_interface_web_apis_and_provided_apis_but_no_
 	next(&mut channel, "loaded").await;
 	channel.send(json!({ "type": "start", "id": 0, "snapshot": [0, null, []], "url": "https://example.com/r/" }));
 	let ops = next(&mut channel, "ops").await;
-	assert_eq!(ops["ops"][0]["n"][2], "HypermapMap,HypermapMutationObserver,URL,TextEncoder,AbortController,setTimeout,structuredClone,queueMicrotask,MessageEvent,BroadcastChannel,LockManager locks");
+	assert_eq!(ops["ops"][0]["n"][2], "HypermapMap,HypermapMutationObserver,URL,TextEncoder,AbortController,setTimeout,structuredClone,queueMicrotask,MessageEvent,BroadcastChannel,LockManager userAgent,locks");
 	channel.destroy();
 }
 

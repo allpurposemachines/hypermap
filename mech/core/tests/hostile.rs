@@ -199,3 +199,26 @@ fn ignores_malformed_messages() {
 		assert_eq!(page.source("/a").unwrap(), json!({ "#": { "scripts": ["/evil.js"] }, "go": { "#": { "href": "/go" } } }));
 	});
 }
+
+#[test]
+fn a_realm_that_dies_before_loading_fails_its_scripts() {
+	local(async {
+		let url = Url::parse("https://service.example/resource").unwrap();
+		let host = Rc::new(FakeHost::default());
+		let page = Page::new(parse_resource(&json!({ "a": { "#": { "scripts": ["/dies.js"] } } }).to_string(), &url).unwrap(), url, host.clone(), PageOptions::default());
+		let errors = Rc::new(RefCell::new(vec![]));
+		let reported = errors.clone();
+		page.set_error_handler(Box::new(move |error| reported.borrow_mut().push(error)));
+		let start = page.start_scripts();
+		let die = async {
+			while host.realms.borrow().is_empty() {
+				settle().await;
+			}
+			// The realm's thread ends: its end of the channel goes away.
+			host.realms.borrow_mut().clear();
+		};
+		tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(start, die) }).await.expect("start_scripts never finished");
+		assert_eq!(errors.borrow().len(), 1);
+		assert!(errors.borrow()[0].message.contains("/dies.js"), "{:?}", errors.borrow());
+	});
+}

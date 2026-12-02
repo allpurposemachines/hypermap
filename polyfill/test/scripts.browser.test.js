@@ -1,6 +1,7 @@
 // Scripts in real sandboxed iframes, loaded from a service on another origin.
 import { describe, expect, it, vi } from 'vitest';
 import { HypermapUserAgent } from '../src/index.js';
+import globals from '../../conformance/globals.json' with { type: 'json' };
 import { define, requests } from './service.js';
 
 const until = (check, timeout = 5000) => vi.waitFor(() => {
@@ -75,18 +76,39 @@ describe('scripts in sandboxes', () => {
 		frame.close();
 	});
 
+	it('have the minimum common web API, and nothing of the user agent interface (conformance/globals.json)', async () => {
+		const script = await scriptURL(`const globals = ${JSON.stringify(globals)};
+			const lookup = (path) => path.split('.').reduce((object, key) => object?.[key], globalThis);
+			export const start = (hypermap) => {
+				hypermap.root.set('missing', globals.present.filter((path) => lookup(path) === undefined));
+				hypermap.root.set('extra', globals.absent.filter((path) => lookup(path) !== undefined));
+			};`);
+		const frame = await openWith({ '#': { scripts: [script] } });
+		await until(() => frame.hypermap.node('/extra'));
+		expect(frame.hypermap.node('/missing').toSource()).toEqual([]);
+		expect(frame.hypermap.node('/extra').toSource()).toEqual([]);
+		frame.close();
+	});
+
 	it('resolve relative URLs against the script\'s URL, not the embedding page', async () => {
 		const script = await scriptURL(`export const start = (hypermap) => {
 			hypermap.root.set('base', document.baseURI);
 			hypermap.root.set('referrer', document.referrer);
 			hypermap.root.set('location', String(location.href));
+			hypermap.root.set('ancestors', location.ancestorOrigins ? [...location.ancestorOrigins].join() : 'undefined');
 			hypermap.root.set('request', new Request('sibling').url);
 		};`);
 		const frame = await openWith({ '#': { scripts: [script] } });
 		await until(() => frame.hypermap.node('/request'));
 		expect(frame.hypermap.node('/base').value).toBe(script);
 		expect(frame.hypermap.node('/referrer').value).toBe('');
-		expect(frame.hypermap.node('/location').value).toMatch(/^data:/);
+		// A data: URL, or about:srcdoc where data: documents aren't secure
+		// contexts (Chromium).
+		expect(frame.hypermap.node('/location').value).toMatch(/^(data:|about:srcdoc$)/);
+		// Ancestors' origins may show (see the README), but never their paths.
+		for (const ancestor of frame.hypermap.node('/ancestors').value.split(',')) {
+			expect(ancestor).toMatch(/^(undefined|null|https?:\/\/[^/]+)$/);
+		}
 		expect(frame.hypermap.node('/request').value).toBe(new URL('sibling', script).href);
 		frame.close();
 	});

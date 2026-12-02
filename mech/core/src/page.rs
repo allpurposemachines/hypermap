@@ -453,6 +453,13 @@ impl Page {
 				let Some(page) = page.upgrade() else { return };
 				page.receive(id, message);
 			}
+			// The realm ended. If it never loaded, its scripts fail, rather
+			// than wait for it forever.
+			let Some(page) = page.upgrade() else { return };
+			let loading = page.state.borrow().realms.get(&id).is_some_and(|r| r.loaded.borrow().is_none());
+			if loading {
+				page.receive(id, json!({ "type": "loaded", "error": { "name": "Error", "message": "The script's realm ended before it loaded" } }));
+			}
 		});
 		Ok(id)
 	}

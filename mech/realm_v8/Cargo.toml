@@ -11,6 +11,12 @@ deno_core = "=0.413.0"
 deno_webidl = "=0.260.0"
 deno_web = "=0.291.0"
 deno_error = "=0.7.1"
+deno_fetch = "=0.284.0"
+deno_crypto = "=0.274.0"
+deno_permissions = "=0.119.0"
+sys_traits = { version = "0.1.29", features = ["real", "libc"] }
+http = "1"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 serde_json.workspace = true
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
