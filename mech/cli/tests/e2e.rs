@@ -154,3 +154,20 @@ fn browses_a_service_with_scripts_forms_and_capabilities() {
 	assert_eq!(String::from_utf8_lossy(&missing.stderr), "Path 'nowhere' not found in tab 'app'\n");
 	assert!(mech.ok(&["stop"]).contains("Daemon stopped"));
 }
+
+#[test]
+fn warns_about_what_browsers_cant_load() {
+	// The test service sends no Access-Control-Allow-Origin.
+	let url = serve();
+	let mech = Mech::new("cors");
+	mech.ok(&["start"]);
+	mech.ok(&["open", &url, "--name", "app"]);
+	let deadline = Instant::now() + Duration::from_secs(10);
+	let mut warnings = String::new();
+	while !warnings.contains("script.js") && Instant::now() < deadline {
+		warnings.push_str(&String::from_utf8_lossy(&mech.run(&["show", "app"]).stderr));
+		std::thread::sleep(Duration::from_millis(50));
+	}
+	assert!(warnings.contains(&format!("Warning: {url} has no Access-Control-Allow-Origin: *, so user agents in browsers can't load it")), "{warnings}");
+	assert!(warnings.contains(&format!("Warning: {url}script.js has no Access-Control-Allow-Origin: *")), "{warnings}");
+}

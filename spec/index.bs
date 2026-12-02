@@ -1130,6 +1130,8 @@ from anything holding authority:
 * Scripts' connections (<code>fetch()</code>, {{WebSocket}}, {{EventSource}}) are
     limited to the resource's origin and the script's origin. Module imports
     are not limited.
+* Neither connections nor module imports reach an address on a more private
+    network than the resource came from (see [[#private-networks]]).
 * Capabilities and keys never enter a realm (see [[#capabilities]]).
 
 <div class="note">
@@ -1461,8 +1463,9 @@ representation.
 A service serves its resources as JSON with a few headers, and nothing else:
 the client brings its own user agent. Services MUST send:
 
-* `Access-Control-Allow-Origin: *` on resources and on script files, so that
-    user agents in web pages on any origin can read them [[!FETCH]];
+* `Access-Control-Allow-Origin: *` on resources, script files and everything
+    scripts fetch, so that user agents in web pages on any origin can read
+    them [[!FETCH]];
 * answers to CORS preflight requests, which user agents send before
     activating a control with a JSON body or a capability, with
     `Access-Control-Allow-Methods` and `Access-Control-Allow-Headers`
@@ -1480,6 +1483,15 @@ With no ambient authority (see [[#no-ambient-authority]]),
 `Access-Control-Allow-Origin: *` exposes nothing that a direct request
 couldn't get anyway.
 </div>
+
+CORS is how a browser keeps one site from using another with the person's
+credentials and network position. HyperMap removes both, with no ambient
+authority, opaque-origin realms and [[#private-networks]], so it is not a
+security boundary here: the headers above are for browsers, which apply CORS
+to everything, including the requests of a user agent in a web page. A user
+agent that doesn't run in a browser, such as Mech, needn't apply CORS, and
+SHOULD warn when a resource or script answers without
+`Access-Control-Allow-Origin`, since browser user agents can't use it.
 
 <h2 id="user-agents">User Agents</h2>
 
@@ -1551,11 +1563,42 @@ operation and value.
 
 <h3 id="private-networks">Private Networks</h3>
 
+Where a request comes from is ambient authority too, which services must not
+rely on (see [[#no-ambient-authority]]), but many devices and services on
+private networks do. So scripts, which come from anywhere, don't get the
+client's network position, as with browsers'
+<a href="https://wicg.github.io/local-network-access/">Local Network Access</a>.
+
+An address is in one of three <dfn lt="address space">address spaces</dfn>,
+from the most private:
+
+: <dfn>loopback</dfn>
+:: `127.0.0.0/8`, `0.0.0.0/8`, `::1` and `::`: the client's own machine.
+: <dfn>local</dfn>
+:: `10.0.0.0/8`, `100.64.0.0/10`, `172.16.0.0/12`, `192.168.0.0/16`,
+    `169.254.0.0/16`, `fc00::/7` and `fe80::/10`: private networks.
+: <dfn>public</dfn>
+:: Every other address.
+
+IPv4 addresses mapped into IPv6 are in their IPv4 address's space. A
+resource's address space is that of the address its response came from.
+
+A user agent MUST NOT let a script realm connect to, or load a module from,
+an address in a more private <a>address space</a> than the resource's,
+unless the user has allowed it: a script from a <a>public</a> resource can
+reach neither <a>local</a> nor <a>loopback</a> addresses, and one from a
+<a>local</a> resource can't reach <a>loopback</a> ones. It checks every address a name resolves to, and connects
+only to addresses it checked, so DNS rebinding can't move a connection
+onto a private network.
+
+The client itself, acting for its user, is not limited: navigating to a
+private resource, or activating a control that leads to one, is the user's
+choice, as when a person follows a link.
+
 With `Access-Control-Allow-Origin: *`, any web page a person visits can read
-an unauthenticated resource on their private network. Private resources
-should require a capability, or not send the header, in which case browser
-user agents can't use them either. Browsers' protections for local network
-access are an additional layer, not the guarantee.
+an unauthenticated resource on their private network, where the browser
+doesn't block it. Private resources should require a capability, or not send
+the header, in which case browser user agents can't use them either.
 
 <h3 id="process-isolation">Process Isolation</h3>
 

@@ -84,7 +84,9 @@ them, until it stops.
 *show* <tab\[:path]>
 	Display the contents of a tab, optionally narrowed to a specific path.
 	Output is colorized when writing to a terminal. Errors from the tab's
-	scripts since the last *show* are printed to standard error.
+	scripts since the last *show* are printed to standard error, with
+	warnings about what browsers couldn't load, such as a resource or
+	script without *Access-Control-Allow-Origin: \**.
 
 *set* <tab:path> <value>
 	Set a value at a path without triggering any control, as a person typing

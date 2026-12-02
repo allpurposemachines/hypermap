@@ -8,6 +8,7 @@ pub mod error;
 pub mod frame;
 pub mod page;
 pub mod json;
+pub mod network;
 pub mod pointer;
 pub mod realm;
 pub mod resource;

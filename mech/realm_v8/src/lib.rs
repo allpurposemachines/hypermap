@@ -4,6 +4,7 @@
 //! between threads.
 
 mod loader;
+mod reach;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -11,6 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use deno_core::{JsRuntime, OpState, RuntimeOptions, op2, v8};
 use deno_permissions::{Permissions, PermissionsContainer, PermissionsOptions, RuntimePermissionDescriptorParser};
+use mech_core::network::AddressSpace;
 use mech_core::realm::{RealmChannel, RealmHost};
 use mech_core::{Error, ErrorName};
 use serde_json::Value;
@@ -65,13 +67,15 @@ fn allowed_hosts(origins: &[String]) -> Vec<String> {
 		.collect()
 }
 
-/// Permissions that let fetch() reach only `hosts`, and nothing else of
-/// Deno's (files, environment, subprocesses) at all.
-fn network(hosts: Vec<String>) -> PermissionsContainer {
+/// Permissions that let fetch() and WebSocket reach only `hosts`, and not
+/// the addresses in `unreachable`, whatever those hosts resolve to; and
+/// nothing else of Deno's (files, environment, subprocesses) at all.
+fn network(hosts: Vec<String>, unreachable: Vec<String>) -> PermissionsContainer {
 	let parser = Arc::new(RuntimePermissionDescriptorParser::new(sys_traits::impls::RealSys));
 	// An empty allow list would allow every host.
 	let allow_net = if hosts.is_empty() { None } else { Some(hosts) };
-	let options = PermissionsOptions { allow_net, prompt: false, ..Default::default() };
+	let deny_net = if unreachable.is_empty() { None } else { Some(unreachable) };
+	let options = PermissionsOptions { allow_net, deny_net, prompt: false, ..Default::default() };
 	let permissions = Permissions::from_options(parser.as_ref(), &options)
 		.unwrap_or_else(|_| Permissions::from_options(parser.as_ref(), &PermissionsOptions::default()).unwrap());
 	PermissionsContainer::new(parser, permissions)
@@ -114,15 +118,19 @@ pub fn http_client() -> reqwest::ClientBuilder {
 	reqwest::Client::builder()
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct V8RealmHost {
-	http: reqwest::Client,
+	/// Clients for loading modules, for realms from each address space, from
+	/// the most private.
+	loaders: [reqwest::Client; 3],
 	also_reachable: Vec<String>,
+	local_networks: bool,
 }
 
 impl V8RealmHost {
 	pub fn new() -> Self {
-		V8RealmHost { http: http_client().build().expect("an HTTP client"), ..Default::default() }
+		let loaders = [AddressSpace::Loopback, AddressSpace::Local, AddressSpace::Public].map(reach::client);
+		V8RealmHost { loaders, also_reachable: vec![], local_networks: false }
 	}
 
 	/// Lets every realm's connections also reach `origins`, beyond the
@@ -132,24 +140,39 @@ impl V8RealmHost {
 		self.also_reachable = origins;
 		self
 	}
+
+	/// Lets realms reach addresses more private than their resource's, as
+	/// when the user allows local network access.
+	pub fn reaching_local_networks(mut self) -> Self {
+		self.local_networks = true;
+		self
+	}
+}
+
+impl Default for V8RealmHost {
+	fn default() -> Self {
+		V8RealmHost::new()
+	}
 }
 
 impl RealmHost for V8RealmHost {
-	fn create(&self, script: &Url, origins: &[String]) -> Result<RealmChannel, Error> {
+	fn create(&self, script: &Url, origins: &[String], space: AddressSpace) -> Result<RealmChannel, Error> {
 		let hosts = allowed_hosts(&[origins, &self.also_reachable].concat());
+		let space = if self.local_networks { AddressSpace::Loopback } else { space };
+		let network = (hosts, space.unreachable());
 		let (to_realm, inbox) = mpsc::unbounded_channel();
 		let (outbox, from_realm) = mpsc::unbounded_channel();
 		let (shutdown, shutdown_signal) = oneshot::channel::<()>();
 		let (done, finished) = oneshot::channel();
 		let stopper = Arc::new(Mutex::new(Stopper::default()));
 		let thread_stopper = stopper.clone();
-		let http = self.http.clone();
+		let loader = loader::Loader::new(self.loaders[space as usize].clone(), space, outbox.clone());
 		let base = script.to_string();
 		std::thread::Builder::new()
 			.name(format!("realm {script}"))
 			.spawn(move || {
 				let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-				runtime.block_on(run(http, base, hosts, inbox, outbox, shutdown_signal, thread_stopper));
+				runtime.block_on(run(loader, base, network, inbox, outbox, shutdown_signal, thread_stopper));
 				let _ = done.send(());
 			})
 			.map_err(|error| Error::new(ErrorName::InvalidStateError, format!("Couldn't start a realm: {error}")))?;
@@ -166,9 +189,9 @@ impl RealmHost for V8RealmHost {
 }
 
 async fn run(
-	http: reqwest::Client,
+	loader: loader::Loader,
 	base: String,
-	hosts: Vec<String>,
+	(hosts, unreachable): (Vec<String>, Vec<String>),
 	inbox: mpsc::UnboundedReceiver<Value>,
 	outbox: mpsc::UnboundedSender<Value>,
 	shutdown: oneshot::Receiver<()>,
@@ -179,7 +202,7 @@ async fn run(
 		let _ = outbox.send(serde_json::json!({ "type": "loaded", "error": { "name": "Error", "message": format!("The script's realm couldn't start: {error}") } }));
 	};
 	let runtime = JsRuntime::try_new(RuntimeOptions {
-		module_loader: Some(Rc::new(loader::Loader::new(http))),
+		module_loader: Some(Rc::new(loader)),
 		extensions: vec![
 			deno_webidl::deno_webidl::init(),
 			deno_web::deno_web::init(Arc::new(deno_web::BlobStore::default()), None, false, Default::default()),
@@ -205,7 +228,7 @@ async fn run(
 		let mut state = state.borrow_mut();
 		state.put(Inbox(Rc::new(tokio::sync::Mutex::new(inbox))));
 		state.put(Outbox(outbox));
-		state.put(network(hosts));
+		state.put(network(hosts, unreachable));
 	}
 	{
 		let mut stopper = stopper.lock().unwrap();

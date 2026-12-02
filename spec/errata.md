@@ -17,6 +17,12 @@ says otherwise, it applies to both.
   URL, but every engine reveals its origin through `location.ancestorOrigins`
   (see the polyfill's README). The page's requests to the service carry it
   anyway, in their `Origin` header.
+- **Local network access (polyfill):** the polyfill relies on the browser to
+  keep realms from reaching more private networks than their resource's.
+  Chromium does, with Local Network Access; where a browser doesn't, a
+  script from a public resource can reach the client's private network,
+  though without credentials and only at the resource's and script's
+  origins.
 - **`location` in realms (polyfill):** a browser realm is a document, so it still has a
   `location` (the sandbox's own `data:` URL) and `history`. They only reach
   the sandbox: assigning to them breaks that script's realm, but can't
@@ -36,15 +42,15 @@ says otherwise, it applies to both.
 
 ## Mech
 
-- **Connections from realms:** `fetch()`, `WebSocket` and `EventSource`
-  reach only the resource's and the script's origins, but Mech doesn't apply
-  CORS. A script can read responses that lack `Access-Control-Allow-Origin`,
-  and requests are never preflighted, so a service that forgets CORS works in
-  Mech but not in a browser. Also unlike a browser:
+- **Connections from realms:** unlike a browser's:
   - `redirect: "manual"` gives the redirect response itself rather than an
     opaque one;
   - scripts can set forbidden request headers, such as `Host` and `Sec-*`;
   - `Request` and `Headers` don't hide the forbidden headers.
+- **Allowing local network access:** the realm host can let realms reach
+  more private networks (`V8RealmHost::reaching_local_networks`), but the
+  `mech` command has no way for the user to allow it yet, per origin or at
+  all.
 - **Web platform tests:** what else Mech's realms fail of WPT, and why, is in
   `wpt/expectations/mech.json` (see `wpt/README.md`).
 - **Resource hints:** `prefetch`, `preload` and `preconnect` are ignored,

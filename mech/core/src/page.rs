@@ -21,6 +21,7 @@ use url::Url;
 
 use crate::error::{Error, Result};
 use crate::json::is_primitive;
+use crate::network::AddressSpace;
 use crate::pointer;
 use crate::realm::{RealmHandle, RealmHost};
 use crate::resource::{Capabilities, Resource};
@@ -30,6 +31,7 @@ use crate::tree::{ChangeKind, Key, Kind, NodeId, Tree};
 
 pub type Activate = Box<dyn Fn(Rc<Page>, NodeId) -> Pin<Box<dyn Future<Output = Result<()>>>>>;
 type ErrorHandler = Box<dyn Fn(Error)>;
+type WarningHandler = dyn Fn(String);
 
 #[derive(Clone, Debug)]
 pub struct PageOptions {
@@ -109,9 +111,12 @@ pub struct Page {
 	state: RefCell<State>,
 	activate: RefCell<Option<Rc<Activate>>>,
 	on_error: RefCell<Option<Rc<ErrorHandler>>>,
+	on_warning: RefCell<Option<Rc<WarningHandler>>>,
 	this: Weak<Page>,
 	activation_serial: Cell<u64>,
 	started: watch::Sender<bool>,
+	/// Where the resource came from, which limits where its scripts connect.
+	address_space: Cell<AddressSpace>,
 }
 
 fn not_found(path: &str) -> Error {
@@ -140,6 +145,7 @@ fn origin_of(url: &Url) -> String {
 
 impl Page {
 	pub fn new(resource: Resource, url: Url, host: Rc<dyn RealmHost>, options: PageOptions) -> Rc<Page> {
+		let address_space = AddressSpace::of_url(&url);
 		let mut tree = resource.tree;
 		tree.take_changes();
 		Rc::new_cyclic(|this| Page {
@@ -160,9 +166,11 @@ impl Page {
 			}),
 			activate: RefCell::new(None),
 			on_error: RefCell::new(None),
+			on_warning: RefCell::new(None),
 			this: this.clone(),
 			activation_serial: Cell::new(0),
 			started: watch::channel(false).0,
+			address_space: Cell::new(address_space),
 		})
 	}
 
@@ -172,6 +180,16 @@ impl Page {
 
 	pub fn url(&self) -> &Url {
 		&self.url
+	}
+
+	/// The address space the resource came from: by default what its URL
+	/// says, until the user agent sets the address its response came from.
+	pub fn address_space(&self) -> AddressSpace {
+		self.address_space.get()
+	}
+
+	pub fn set_address_space(&self, space: AddressSpace) {
+		self.address_space.set(space);
 	}
 
 	pub(crate) fn host(&self) -> Rc<dyn RealmHost> {
@@ -209,6 +227,19 @@ impl Page {
 
 	pub fn set_error_handler(&self, handler: ErrorHandler) {
 		*self.on_error.borrow_mut() = Some(Rc::new(handler));
+	}
+
+	/// Where warnings go, about what works here but not in a browser user
+	/// agent, such as a script browsers can't load.
+	pub fn set_warning_handler(&self, handler: Box<dyn Fn(String)>) {
+		*self.on_warning.borrow_mut() = Some(Rc::from(handler));
+	}
+
+	fn warn(&self, warning: String) {
+		let handler = self.on_warning.borrow().clone();
+		if let Some(handler) = handler {
+			handler(warning);
+		}
 	}
 
 	fn report(&self, error: Error) {
@@ -428,7 +459,7 @@ impl Page {
 		if !origins.contains(&origin_of(url)) {
 			origins.push(origin_of(url));
 		}
-		let channel = self.host.create(url, &origins)?;
+		let channel = self.host.create(url, &origins, self.address_space())?;
 		let sender = channel.sender();
 		let services = self.options.services.connect(origin_of(&self.url), Box::new(move |message| {
 			let _ = sender.send(message);
@@ -517,6 +548,12 @@ impl Page {
 				if let Some(error) = message.get("error") {
 					let error = self.error_from(realm, error);
 					self.report(error);
+				}
+			}
+			// From the realm host, not the script: see realm-protocol.md.
+			"warning" => {
+				if let Some(warning) = message.get("message").and_then(Value::as_str) {
+					self.warn(warning.to_string());
 				}
 			}
 			"ops" => {

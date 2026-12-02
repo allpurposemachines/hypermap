@@ -73,7 +73,7 @@ fn scripts_fetch_with_post_quantum_key_exchange() {
 fn scripts_load_with_post_quantum_key_exchange() {
 	let (origin, groups) = offered_groups();
 	local(async move {
-		let url = Url::parse("https://service.example/").unwrap();
+		let url = Url::parse(&format!("{origin}/")).unwrap();
 		let resource = parse_resource(&json!({ "#": { "scripts": [format!("{origin}/script.js")] } }).to_string(), &url).unwrap();
 		let page = Page::new(resource, url, Rc::new(V8RealmHost::new()), PageOptions::default());
 		tokio::task::spawn_local({

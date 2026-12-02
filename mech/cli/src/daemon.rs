@@ -157,7 +157,9 @@ impl Daemon {
 				let page = frame.page().ok_or_else(|| page_error("This tab has nothing loaded"))?;
 				let target = pointer(path.as_deref().unwrap_or(""));
 				let view = page.view(&target).ok_or_else(|| DaemonReply::Err(DaemonError::PathNotFound { tab, path: path.unwrap_or_default() }))?;
-				let warnings = frame.take_errors().into_iter().map(|e| format!("Script error: {}", e.message)).collect();
+				let errors = frame.take_errors().into_iter().map(|e| format!("Script error: {}", e.message));
+				let warnings = frame.take_warnings().into_iter().map(|w| format!("Warning: {w}"));
+				let warnings = warnings.chain(errors).collect();
 				DaemonReply::Ok { parameters: DaemonOk { message: format_view(&view, color), warnings } }
 			}
 			DaemonCommand::Set { tab, path, value } => {

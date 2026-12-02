@@ -51,8 +51,10 @@ impl Fetch for Http {
 			let status = response.status().as_u16();
 			let url = response.url().clone();
 			let content_type = response.headers().get("content-type").and_then(|v| v.to_str().ok()).map(String::from);
+			let address = response.remote_addr().map(|addr| addr.ip());
+			let allow_origin = response.headers().get("access-control-allow-origin").and_then(|v| v.to_str().ok()).map(String::from);
 			let body = response.text().await.map_err(network)?;
-			Ok(HttpResponse { status, url, content_type, body })
+			Ok(HttpResponse { status, url, content_type, body, address, allow_origin })
 		})
 	}
 }

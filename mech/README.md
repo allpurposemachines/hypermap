@@ -17,6 +17,20 @@ realm protocol as the browser's [`@hypermap/polyfill`](../polyfill/).
 
 See `man mech` (or [doc/mech.1.scd](doc/mech.1.scd)) for every command.
 
+## Network
+
+- **No CORS:** Mech doesn't apply CORS, which HyperMap doesn't need (the
+  spec's "Serving HyperMap"), but warns when a resource or script lacks
+  `Access-Control-Allow-Origin: *`, since browser user agents can't use it.
+- **Local network access:** a script realm can't reach, or load modules
+  from, an address on a more private network than the address its
+  resource came from (public, then local, then loopback), checked on every
+  address a name resolves to (`mech_core::network`). Navigating there
+  yourself isn't limited.
+- **TLS:** every connection prefers post-quantum key exchange
+  (X25519MLKEM768), with rustls on aws-lc-rs and the Mozilla root
+  certificates (`webpki-roots`).
+
 ## Layout
 
 | Crate | What it is |

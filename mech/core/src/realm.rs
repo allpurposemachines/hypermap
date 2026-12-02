@@ -8,12 +8,14 @@ use tokio::sync::{mpsc, oneshot};
 use url::Url;
 
 use crate::error::Result;
+use crate::network::AddressSpace;
 
 pub trait RealmHost {
-	/// Creates a realm for script, which may only connect to origins. It
-	/// returns at once; the realm starts in the background, and messages
-	/// sent before it's ready wait for it.
-	fn create(&self, script: &Url, origins: &[String]) -> Result<RealmChannel>;
+	/// Creates a realm for script, which may only connect to origins, and
+	/// not to addresses more private than space, the resource's. It returns
+	/// at once; the realm starts in the background, and messages sent before
+	/// it's ready wait for it.
+	fn create(&self, script: &Url, origins: &[String], space: AddressSpace) -> Result<RealmChannel>;
 }
 
 type Destroy = Box<dyn FnOnce() -> oneshot::Receiver<()> + Send>;

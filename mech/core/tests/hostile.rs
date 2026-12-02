@@ -28,7 +28,7 @@ struct FakeHost {
 }
 
 impl RealmHost for FakeHost {
-	fn create(&self, script: &Url, _origins: &[String]) -> Result<RealmChannel, Error> {
+	fn create(&self, script: &Url, _origins: &[String], _space: mech_core::network::AddressSpace) -> Result<RealmChannel, Error> {
 		let (to_realm, from_ua) = mpsc::unbounded_channel();
 		let (to_ua, from_realm) = mpsc::unbounded_channel();
 		self.realms.borrow_mut().push(Rc::new(RefCell::new(FakeRealm { url: script.clone(), to_ua, from_ua })));

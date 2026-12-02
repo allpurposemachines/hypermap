@@ -108,7 +108,9 @@ Move through a tab'\&s history, fetching the resource again.\&
 .RS 4
 Display the contents of a tab, optionally narrowed to a specific path.\&
 Output is colorized when writing to a terminal.\& Errors from the tab'\&s
-scripts since the last \fBshow\fR are printed to standard error.\&
+scripts since the last \fBshow\fR are printed to standard error, with
+warnings about what browsers couldn'\&t load, such as a resource or
+script without \fBAccess-Control-Allow-Origin: *\fR.\&
 .PP
 .RE
 \fBset\fR <tab:path> <value>

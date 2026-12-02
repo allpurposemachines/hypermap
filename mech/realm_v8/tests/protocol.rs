@@ -34,7 +34,7 @@ async fn next(channel: &mut RealmChannel, kind: &str) -> Value {
 fn realm(script: &str, origins: &[&str]) -> RealmChannel {
 	let url = Url::parse(&data_url(script)).unwrap();
 	let origins = origins.iter().map(|o| o.to_string()).collect::<Vec<_>>();
-	V8RealmHost::new().create(&url, &origins).unwrap()
+	V8RealmHost::new().create(&url, &origins, mech_core::network::AddressSpace::Public).unwrap()
 }
 
 #[tokio::test]

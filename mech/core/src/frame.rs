@@ -12,6 +12,7 @@ use url::Url;
 
 use crate::error::{Error, ErrorName, Result};
 use crate::page::{Page, PageOptions};
+use crate::network::AddressSpace;
 use crate::realm::RealmHost;
 use crate::resource::{Request, Resource, activation_request, parse_resource};
 use crate::tree::NodeId;
@@ -25,6 +26,10 @@ pub struct HttpResponse {
 	pub url: Url,
 	pub content_type: Option<String>,
 	pub body: String,
+	/// The address the response came from, if known.
+	pub address: Option<std::net::IpAddr>,
+	/// Its `Access-Control-Allow-Origin` header, which browsers need.
+	pub allow_origin: Option<String>,
 }
 
 /// The network. It must send no credentials and no referrer, and follow
@@ -36,6 +41,13 @@ pub trait Fetch {
 fn is_hypermap(response: &HttpResponse) -> bool {
 	let content_type = response.content_type.as_deref().unwrap_or("");
 	content_type.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case(MEDIA_TYPE)
+}
+
+/// The warning for a resource or script without
+/// `Access-Control-Allow-Origin: *`, which works in Mech, which doesn't
+/// apply CORS, but not in a browser.
+pub fn cors_warning(url: &Url) -> String {
+	format!("{url} has no Access-Control-Allow-Origin: *, so user agents in browsers can't load it")
 }
 
 fn invalid_state(message: &str) -> Error {
@@ -56,6 +68,7 @@ struct State {
 	closed: bool,
 	serial: u64,
 	errors: Vec<Error>,
+	warnings: Vec<String>,
 }
 
 pub struct Frame {
@@ -107,6 +120,19 @@ impl Frame {
 	/// Script errors since the last call.
 	pub fn take_errors(&self) -> Vec<Error> {
 		std::mem::take(&mut self.state.borrow_mut().errors)
+	}
+
+	/// Warnings since the last call, about what works here but not in a
+	/// browser user agent.
+	pub fn take_warnings(&self) -> Vec<String> {
+		std::mem::take(&mut self.state.borrow_mut().warnings)
+	}
+
+	fn warn(&self, warning: String) {
+		let mut state = self.state.borrow_mut();
+		state.warnings.push(warning);
+		let excess = state.warnings.len().saturating_sub(50);
+		state.warnings.drain(..excess);
 	}
 
 	fn check_open(&self) -> Result<()> {
@@ -198,8 +224,14 @@ impl Frame {
 		if !is_hypermap(&response) {
 			return Err(Error::type_error(format!("{} responded with {} and isn't a HyperMap resource", response.url, response.status)));
 		}
+		if response.allow_origin.as_deref() != Some("*") {
+			self.warn(cors_warning(&response.url));
+		}
 		let resource = parse_resource(&response.body, &response.url)?;
 		let page = Page::new(resource, response.url.clone(), self.host.clone(), self.options.clone());
+		if let Some(address) = response.address {
+			page.set_address_space(AddressSpace::of(address));
+		}
 		{
 			let mut state = self.state.borrow_mut();
 			state.status = response.status;
@@ -240,6 +272,12 @@ impl Frame {
 				state.errors.drain(..excess);
 			}
 		}));
+		let frame = self.this.clone();
+		page.set_warning_handler(Box::new(move |warning| {
+			if let Some(frame) = frame.upgrade() {
+				frame.warn(warning);
+			}
+		}));
 		let old = self.state.borrow_mut().page.replace(page.clone());
 		if let Some(old) = old {
 			old.destroy();
@@ -266,6 +304,8 @@ impl Page {
 	/// started.
 	pub fn fork(&self) -> Rc<Page> {
 		let resource = self.with_tree(|tree| Resource { tree: tree.clone(), capabilities: self.capabilities() });
-		Page::new(resource, self.url().clone(), self.host(), self.options())
+		let page = Page::new(resource, self.url().clone(), self.host(), self.options());
+		page.set_address_space(self.address_space());
+		page
 	}
 }

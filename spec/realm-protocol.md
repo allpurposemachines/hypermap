@@ -81,6 +81,7 @@ Errors are `{ name, message }`. The realm turns `TypeError`, `RangeError` and
 | `event-result` | `eventId`, `canceled` | Whether the script canceled the event. |
 | `error` | `id`, `error` | An uncaught error from an instance. |
 | `stopped` | `id` | The instance's abort handlers have run. |
+| `warning` | `message` | A note for the person using the user agent, about something that works in this host but not in a browser, such as a script without `Access-Control-Allow-Origin: *`. Sent by the realm host itself, not the sandbox bundle (Mech sends it; the polyfill never does). Only shown, never acted on. |
 
 ### Provided APIs
 
