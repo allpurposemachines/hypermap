@@ -430,14 +430,17 @@ hint.
 : `prev`
 :: The target is the previous resource in a series.
 
+: `first`
+:: The target is the first resource in a series.
+
+: `last`
+:: The target is the last resource in a series.
+
 : `up`
 :: The target is the parent of the current resource in a hierarchy.
 
 : `collection`
 :: The target is a collection that the current resource is a member of.
-
-: `item`
-:: The target is a member of the collection the current resource represents.
 
 <h4 id="child-attributes">Attributes of Lists and Values</h4>
 
@@ -1360,9 +1363,10 @@ interface HypermapFrame : EventTarget {
   Promise&lt;undefined> forward();
   Promise&lt;undefined> next();
   Promise&lt;undefined> prev();
+  Promise&lt;undefined> first();
+  Promise&lt;undefined> last();
   Promise&lt;undefined> up();
   Promise&lt;undefined> collection();
-  Promise&lt;undefined> item();
   undefined close();
 };
 </pre>
@@ -1396,8 +1400,8 @@ interface HypermapFrame : EventTarget {
   there is none.</dd>
 
   <dt><code><var>frame</var>.next()</code>, <code><var>frame</var>.prev()</code>,
-  <code><var>frame</var>.up()</code>, <code><var>frame</var>.collection()</code>,
-  <code><var>frame</var>.item()</code></dt>
+  <code><var>frame</var>.first()</code>, <code><var>frame</var>.last()</code>,
+  <code><var>frame</var>.up()</code>, <code><var>frame</var>.collection()</code></dt>
   <dd>Follow the <a href="#navigation-relations">navigation relation type</a>
   of the same name: call {{Hypermap/use()}} on the first control in tree
   order whose `rels` include it. Reject with a "{{NotFoundError}}"

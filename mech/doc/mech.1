@@ -25,7 +25,7 @@ mech - browse and interact with HyperMap resources
 .PP
 \fBmech\fR use <tab:path> [key=value .\&.\&.\&]
 .PP
-\fBmech\fR next|prev|up|collection|item <tab>
+\fBmech\fR next|prev|first|last|up|collection <tab>
 .PP
 \fBmech\fR back <tab>
 .PP
@@ -133,11 +133,11 @@ with the control is presented, as long as the control'\&s URL and method
 haven'\&t changed.\&
 .PP
 .RE
-\fBnext\fR <tab>, \fBprev\fR <tab>, \fBup\fR <tab>, \fBcollection\fR <tab>, \fBitem\fR <tab>
+\fBnext\fR <tab>, \fBprev\fR <tab>, \fBfirst\fR <tab>, \fBlast\fR <tab>, \fBup\fR <tab>, \fBcollection\fR <tab>
 .RS 4
-Go to the next or previous resource in a series, the resource'\&s parent,
-the collection it'\&s a member of, or the first item of the collection it
-is, as the resource says: each uses the first control, in the order
+Go to the next, previous, first or last resource in a series, the
+resource'\&s parent, or the collection it'\&s a member of, as the resource
+says: each uses the first control, in the order
 \fBshow\fR lists them, that the resource marked for it.\& Fails if there is
 none.\&
 .PP

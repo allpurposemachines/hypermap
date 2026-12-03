@@ -66,6 +66,16 @@ enum Commands {
 		#[arg(value_name = "TAB")]
 		tab: String,
 	},
+	/// Go to the first resource in a series, as the resource says
+	First {
+		#[arg(value_name = "TAB")]
+		tab: String,
+	},
+	/// Go to the last resource in a series, as the resource says
+	Last {
+		#[arg(value_name = "TAB")]
+		tab: String,
+	},
 	/// Go up to the resource's parent, as the resource says
 	Up {
 		#[arg(value_name = "TAB")]
@@ -73,11 +83,6 @@ enum Commands {
 	},
 	/// Go to the collection the resource is a member of
 	Collection {
-		#[arg(value_name = "TAB")]
-		tab: String,
-	},
-	/// Go to the first member of the collection the resource is
-	Item {
 		#[arg(value_name = "TAB")]
 		tab: String,
 	},
@@ -142,7 +147,8 @@ fn main() {
 		Commands::Prev { tab } => send(&DaemonCommand::Follow { tab, rel: "prev".into() }),
 		Commands::Up { tab } => send(&DaemonCommand::Follow { tab, rel: "up".into() }),
 		Commands::Collection { tab } => send(&DaemonCommand::Follow { tab, rel: "collection".into() }),
-		Commands::Item { tab } => send(&DaemonCommand::Follow { tab, rel: "item".into() }),
+		Commands::First { tab } => send(&DaemonCommand::Follow { tab, rel: "first".into() }),
+		Commands::Last { tab } => send(&DaemonCommand::Follow { tab, rel: "last".into() }),
 		Commands::Back { tab } => send(&DaemonCommand::Back { tab }),
 		Commands::Forward { tab } => send(&DaemonCommand::Forward { tab }),
 		Commands::Fork { tab, name } => send(&DaemonCommand::Fork { tab, name }),

@@ -153,18 +153,19 @@ describe('following relation types', () => {
 
 	it('has a method for each navigation relation type, and nothing that takes a relation type', async () => {
 		const pages = {};
-		for (const rel of ['prev', 'up', 'collection', 'item']) {
+		for (const rel of ['prev', 'first', 'last', 'up', 'collection']) {
 			pages[rel] = await define({ body: { reached: rel } });
 		}
 		const { frame } = await open({
 			body: Object.fromEntries(Object.entries(pages).map(([rel, href]) => [rel, { '#': { href, rels: [rel] } }])),
 		});
-		for (const rel of ['prev', 'up', 'collection', 'item']) {
+		for (const rel of ['prev', 'first', 'last', 'up', 'collection']) {
 			await frame[rel]();
 			expect(frame.hypermap.node('/reached').value).toBe(rel);
 			await frame.back();
 		}
 		expect(frame.follow).toBeUndefined();
+		expect(frame.item).toBeUndefined();
 	});
 
 	it('rejects when there is no such control, or the frame is closed', async () => {

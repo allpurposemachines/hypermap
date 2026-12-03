@@ -134,9 +134,10 @@ export class HypermapFrame extends EventTarget {
 	// the user agent (spec: Relation Types).
 	next() { return this.#follow('next'); }
 	prev() { return this.#follow('prev'); }
+	first() { return this.#follow('first'); }
+	last() { return this.#follow('last'); }
 	up() { return this.#follow('up'); }
 	collection() { return this.#follow('collection'); }
-	item() { return this.#follow('item'); }
 
 	// Uses the first control in tree order whose rels include rel.
 	async #follow(rel) {

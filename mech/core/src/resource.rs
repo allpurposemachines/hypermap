@@ -119,22 +119,24 @@ fn query_value(value: &Value) -> String {
 pub enum Relation {
 	Next,
 	Prev,
+	First,
+	Last,
 	Up,
 	Collection,
-	Item,
 }
 
 impl Relation {
-	pub const ALL: [Relation; 5] = [Relation::Next, Relation::Prev, Relation::Up, Relation::Collection, Relation::Item];
+	pub const ALL: [Relation; 6] = [Relation::Next, Relation::Prev, Relation::First, Relation::Last, Relation::Up, Relation::Collection];
 
 	/// Its name in a control's rels.
 	pub fn name(self) -> &'static str {
 		match self {
 			Relation::Next => "next",
 			Relation::Prev => "prev",
+			Relation::First => "first",
+			Relation::Last => "last",
 			Relation::Up => "up",
 			Relation::Collection => "collection",
-			Relation::Item => "item",
 		}
 	}
 }
