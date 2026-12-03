@@ -14,7 +14,7 @@ use crate::error::{Error, ErrorName, Result};
 use crate::page::{Page, PageOptions};
 use crate::network::AddressSpace;
 use crate::realm::RealmHost;
-use crate::resource::{Request, Resource, activation_request, parse_resource};
+use crate::resource::{NAVIGATION_RELATIONS, Request, Resource, activation_request, control_for, parse_resource};
 use crate::tree::NodeId;
 
 pub const MEDIA_TYPE: &str = "application/vnd.hypermap+json";
@@ -166,6 +166,19 @@ impl Frame {
 		}
 		let index = self.state.borrow().index.unwrap() + 1;
 		self.traverse(index).await
+	}
+
+	/// Uses the first control in tree order with a navigation relation type,
+	/// as a person following "next page" or "up" would.
+	pub async fn follow(&self, rel: &str) -> Result<()> {
+		self.check_open()?;
+		if !NAVIGATION_RELATIONS.contains(&rel) {
+			return Err(Error::type_error(format!("{rel} isn't a navigation relation type: follow takes one of {}", NAVIGATION_RELATIONS.join(", "))));
+		}
+		let page = self.page().ok_or_else(|| Error::not_found(format!("There is no control with the relation type {rel}")))?;
+		let control = page.with_tree(|tree| control_for(tree, rel).map(|node| tree.pointer(node)));
+		let control = control.ok_or_else(|| Error::not_found(format!("There is no control with the relation type {rel}")))?;
+		page.use_control(&control, None).await
 	}
 
 	async fn traverse(&self, index: usize) -> Result<()> {

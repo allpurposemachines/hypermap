@@ -1,6 +1,7 @@
 // Runs the language-neutral cases in /conformance, which Mech runs too.
 import { describe, expect, it } from 'vitest';
 import activation from '../../conformance/activation.json' with { type: 'json' };
+import follow from '../../conformance/follow.json' with { type: 'json' };
 import operations from '../../conformance/operations.json' with { type: 'json' };
 import parse from '../../conformance/parse.json' with { type: 'json' };
 import pointer from '../../conformance/pointer.json' with { type: 'json' };
@@ -9,7 +10,7 @@ import storage from '../../conformance/storage.json' with { type: 'json' };
 import { Hypermap, HypermapList, HypermapMap, HypermapNode } from '../src/index.js';
 import { encode } from '../src/nodes.js';
 import { parsePointer } from '../src/pointer.js';
-import { activationRequest, capabilityFor, parseResource } from '../src/resource.js';
+import { activationRequest, capabilityFor, controlFor, parseResource } from '../src/resource.js';
 import { ScriptServices } from '../src/services.js';
 import { applyOp } from '../src/sync.js';
 
@@ -117,6 +118,16 @@ describe('conformance: activation', () => {
 			}
 			const request = activationRequest(hypermap.node(testCase.control), testCase.url, capabilities);
 			same(request, testCase.request);
+		});
+	}
+});
+
+describe('conformance: following', () => {
+	for (const testCase of follow.cases) {
+		it(testCase.name, () => {
+			const { root } = parseResource(testCase.text, testCase.url);
+			new Hypermap(root);
+			same(controlFor(root, testCase.rel)?.path ?? null, testCase.control);
 		});
 	}
 });

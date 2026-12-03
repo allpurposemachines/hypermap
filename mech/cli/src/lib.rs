@@ -73,6 +73,7 @@ pub enum DaemonCommand {
 	Show { tab: String, path: Option<String>, color: bool },
 	Set { tab: String, path: String, value: String },
 	Use { tab: String, path: String, data: HashMap<String, String> },
+	Follow { tab: String, rel: String },
 	Back { tab: String },
 	Forward { tab: String },
 	Fork { tab: String, name: Option<String> },

@@ -3,7 +3,7 @@
 // activating a control makes. Pure, so /conformance can pin them down.
 
 import { isPlainObject } from './attributes.js';
-import { build, HypermapMap } from './nodes.js';
+import { build, HypermapList, HypermapMap, isControl } from './nodes.js';
 
 // A capability is a string (the default profile) or { profile, token }.
 const readCapability = (value) => {
@@ -78,6 +78,30 @@ const queryValue = (value) => {
 		return '';
 	}
 	return typeof value === 'object' ? JSON.stringify(value) : String(value);
+};
+
+// The relation types a user agent offers commands for following.
+export const navigationRelations = ['next', 'prev', 'up', 'collection', 'item'];
+
+// The control following rel uses: the first in tree order whose rels
+// include it, or null.
+export const controlFor = (root, rel) => {
+	const stack = [root];
+	while (stack.length > 0) {
+		const node = stack.pop();
+		if (isControl(node)) {
+			const rels = node.getAttribute('rels');
+			if (Array.isArray(rels) && rels.includes(rel)) {
+				return node;
+			}
+		}
+		if (node instanceof HypermapMap) {
+			stack.push(...[...node.values()].toReversed());
+		} else if (node instanceof HypermapList) {
+			stack.push(...[...node].toReversed());
+		}
+	}
+	return null;
 };
 
 // The request that activating control makes, or null if it has no href.

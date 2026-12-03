@@ -56,6 +56,13 @@ enum Commands {
 		#[arg(value_name = "KEY=VALUE")]
 		data: Vec<String>,
 	},
+	/// Use a tab's first control with a navigation relation type
+	Follow {
+		#[arg(value_name = "TAB")]
+		tab: String,
+		#[arg(value_parser = ["next", "prev", "up", "collection", "item"])]
+		rel: String,
+	},
 	/// Go back in a tab's history
 	Back {
 		#[arg(value_name = "TAB")]
@@ -113,6 +120,7 @@ fn main() {
 			let data: HashMap<String, String> = data.iter().filter_map(|pair| pair.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect();
 			send(&DaemonCommand::Use { tab, path, data });
 		}
+		Commands::Follow { tab, rel } => send(&DaemonCommand::Follow { tab, rel }),
 		Commands::Back { tab } => send(&DaemonCommand::Back { tab }),
 		Commands::Forward { tab } => send(&DaemonCommand::Forward { tab }),
 		Commands::Fork { tab, name } => send(&DaemonCommand::Fork { tab, name }),

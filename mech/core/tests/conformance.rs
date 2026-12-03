@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use mech_core::pointer;
-use mech_core::resource::{activation_request, parse_resource};
+use mech_core::resource::{activation_request, control_for, parse_resource};
 use mech_core::sync::apply_op;
 use mech_core::tree::Tree;
 use serde_json::{Map, Value, json};
@@ -154,6 +154,19 @@ fn activation() {
 		report.check(name, &actual, &case["request"]);
 	}
 	report.finish("activation");
+}
+
+#[test]
+fn following() {
+	let mut report = Report(vec![]);
+	for case in cases("follow.json") {
+		let name = case["name"].as_str().unwrap();
+		let base = Url::parse(case["url"].as_str().unwrap()).unwrap();
+		let resource = parse_resource(case["text"].as_str().unwrap(), &base).unwrap();
+		let actual = control_for(&resource.tree, case["rel"].as_str().unwrap()).map_or(Value::Null, |node| json!(resource.tree.pointer(node)));
+		report.check(name, &actual, &case["control"]);
+	}
+	report.finish("follow");
 }
 
 #[test]

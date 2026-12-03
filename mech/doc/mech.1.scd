@@ -18,6 +18,8 @@ mech - browse and interact with HyperMap resources
 
 *mech* use <tab:path> \[key=value ...]
 
+*mech* follow <tab> <rel>
+
 *mech* back <tab>
 
 *mech* forward <tab>
@@ -101,6 +103,11 @@ them, until it stops.
 	way to navigate and submit actions. Any capability the resource gave
 	with the control is presented, as long as the control's URL and method
 	haven't changed.
+
+*follow* <tab> <rel>
+	Use the first control, in the order *show* lists them, that the
+	resource marked with the navigation relation type <rel>: *next*,
+	*prev*, *up*, *collection* or *item*. Fails if there is none.
 
 # TAB REFERENCES
 

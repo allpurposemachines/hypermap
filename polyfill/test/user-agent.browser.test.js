@@ -137,6 +137,29 @@ describe('navigation', () => {
 	});
 });
 
+describe('following relation types', () => {
+	it('uses the first control in tree order with the relation type', async () => {
+		const second = await define({ body: { page: 2 } });
+		const { frame } = await open({
+			body: { nav: { older: { '#': { href: second, rels: ['next'] } } }, more: { '#': { href: 'nowhere', rels: ['next'] } } },
+		});
+		const used = vi.fn();
+		frame.hypermap.addEventListener('use', used);
+		await frame.follow('next');
+		expect(used).toHaveBeenCalledTimes(1);
+		expect(frame.url).toBe(second);
+		expect(frame.hypermap.node('/page').value).toBe(2);
+	});
+
+	it('rejects when there is no such control, or the relation type is not for navigation', async () => {
+		const { frame } = await open({ body: { a: { '#': { href: 'x', rels: ['prefetch'] } } } });
+		await expect(frame.follow('next')).rejects.toMatchObject({ name: 'NotFoundError' });
+		await expect(frame.follow('prefetch')).rejects.toBeInstanceOf(TypeError);
+		frame.close();
+		await expect(frame.follow('next')).rejects.toMatchObject({ name: 'InvalidStateError' });
+	});
+});
+
 describe('activating controls', () => {
 	it('follows a GET control, with its data as query parameters', async () => {
 		const target = await define({ body: { found: true } });

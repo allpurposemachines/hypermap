@@ -5,7 +5,7 @@
 .nh
 .ad l
 .\" Begin generated content:
-.TH "mech" "1" "2026-12-02"
+.TH "mech" "1" "2026-12-03"
 .PP
 .SH NAME
 .PP
@@ -24,6 +24,8 @@ mech - browse and interact with HyperMap resources
 \fBmech\fR set <tab:path> <value>
 .PP
 \fBmech\fR use <tab:path> [key=value .\&.\&.\&]
+.PP
+\fBmech\fR follow <tab> <rel>
 .PP
 \fBmech\fR back <tab>
 .PP
@@ -129,6 +131,13 @@ key=value pairs inline, read as \fBset\fR reads values.\& This is the primary
 way to navigate and submit actions.\& Any capability the resource gave
 with the control is presented, as long as the control'\&s URL and method
 haven'\&t changed.\&
+.PP
+.RE
+\fBfollow\fR <tab> <rel>
+.RS 4
+Use the first control, in the order \fBshow\fR lists them, that the
+resource marked with the navigation relation type <rel>: \fBnext\fR,
+\fBprev\fR, \fBup\fR, \fBcollection\fR or \fBitem\fR.\& Fails if there is none.\&
 .PP
 .RE
 .SH TAB REFERENCES

@@ -53,7 +53,7 @@ fn handle(mut stream: TcpStream) {
 		("GET", "/") => respond(&mut stream, "200 OK", &hypermap, &serde_json::json!({
 			"#": { "scripts": ["/script.js"] },
 			"form": { "#": { "href": "/add", "method": "POST", "capability": "secret" }, "title": "" },
-			"next": { "#": { "href": "/next" } },
+			"next": { "#": { "href": "/next", "rels": ["next"] } },
 		}).to_string()),
 		("GET", "/script.js") => respond(&mut stream, "200 OK", &[("Content-Type", "text/javascript")], SCRIPT),
 		("POST", "/add") => {
@@ -144,6 +144,12 @@ fn browses_a_service_with_scripts_forms_and_capabilities() {
 	assert!(received.contains("body=%7B%22title%22%3A%22eggs%22%7D"), "{received}");
 	assert!(received.contains("auth=Biscuit%20secret"), "{received}");
 
+	mech.ok(&["back", "app"]);
+	let nothing = mech.run(&["follow", "app", "up"]);
+	assert!(!nothing.status.success());
+	assert_eq!(String::from_utf8_lossy(&nothing.stderr), "NotFoundError: There is no control with the relation type up\n");
+	mech.ok(&["follow", "app", "next"]);
+	assert_eq!(mech.ok(&["show", "app"]), "page: 2\n");
 	mech.ok(&["back", "app"]);
 	mech.ok(&["use", "app:next"]);
 	assert_eq!(mech.ok(&["show", "app"]), "page: 2\n");

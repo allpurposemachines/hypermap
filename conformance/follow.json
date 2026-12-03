@@ -1,0 +1,54 @@
+{
+	"description": "Following a navigation relation type: the control a user agent uses, the first in tree order (depth first, keys in order) whose rels include it, by path, or null if there is none.",
+	"cases": [
+		{
+			"name": "the first control in tree order, not the shallowest",
+			"url": "https://a.example/r/",
+			"text": "{\"a\":{\"x\":{\"#\":{\"href\":\"2\",\"rels\":[\"next\"]}}},\"b\":{\"#\":{\"href\":\"3\",\"rels\":[\"next\"]}}}",
+			"rel": "next",
+			"control": "/a/x"
+		},
+		{
+			"name": "controls in lists",
+			"url": "https://a.example/r/",
+			"text": "{\"l\":[1,{\"#\":{\"href\":\"p\",\"rels\":[\"prev\"]}}]}",
+			"rel": "prev",
+			"control": "/l/1"
+		},
+		{
+			"name": "the root",
+			"url": "https://a.example/r/",
+			"text": "{\"#\":{\"href\":\"../\",\"rels\":[\"up\"]},\"a\":{\"#\":{\"href\":\"x\",\"rels\":[\"up\"]}}}",
+			"rel": "up",
+			"control": ""
+		},
+		{
+			"name": "one of several relation types",
+			"url": "https://a.example/r/",
+			"text": "{\"a\":{\"#\":{\"href\":\"x\",\"rels\":[\"item\"]}},\"b\":{\"#\":{\"href\":\"y\",\"rels\":[\"prefetch\",\"collection\"]}}}",
+			"rel": "collection",
+			"control": "/b"
+		},
+		{
+			"name": "invalid rels are ignored",
+			"url": "https://a.example/r/",
+			"text": "{\"a\":{\"#\":{\"href\":\"x\",\"rels\":\"next\"}},\"b\":{\"#\":{\"href\":\"y\",\"rels\":[\"next\"]}}}",
+			"rel": "next",
+			"control": "/b"
+		},
+		{
+			"name": "event-only controls count, maps that aren't controls don't",
+			"url": "https://a.example/r/",
+			"text": "{\"a\":{\"#\":{\"rels\":[\"next\"]}},\"b\":{\"#\":{\"control\":true,\"rels\":[\"next\"]}}}",
+			"rel": "next",
+			"control": "/b"
+		},
+		{
+			"name": "none",
+			"url": "https://a.example/r/",
+			"text": "{\"a\":{\"#\":{\"href\":\"x\",\"rels\":[\"prev\"]}}}",
+			"rel": "next",
+			"control": null
+		}
+	]
+}

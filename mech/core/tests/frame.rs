@@ -255,3 +255,20 @@ fn warns_about_resources_browsers_cant_read() {
 		assert_eq!(frame.take_warnings(), Vec::<String>::new());
 	});
 }
+
+#[test]
+fn follows_navigation_relation_types() {
+	local(async {
+		let network = Rc::new(Network::default());
+		network.resource("https://a.example/", json!({ "nav": { "older": { "#": { "href": "/2", "rels": ["next"] } } }, "more": { "#": { "href": "/nowhere", "rels": ["next"] } }, "hint": { "#": { "href": "/x", "rels": ["prefetch"] } } }));
+		network.resource("https://a.example/2", json!({ "page": 2 }));
+		let frame = frame(&network);
+		frame.navigate("https://a.example/").await.unwrap();
+		assert_eq!(frame.follow("prev").await.unwrap_err().name, ErrorName::NotFoundError);
+		assert_eq!(frame.follow("prefetch").await.unwrap_err().name, ErrorName::TypeError);
+		frame.follow("next").await.unwrap();
+		assert_eq!(frame.url().unwrap().as_str(), "https://a.example/2");
+		frame.close();
+		assert_eq!(frame.follow("next").await.unwrap_err().name, ErrorName::InvalidStateError);
+	});
+}

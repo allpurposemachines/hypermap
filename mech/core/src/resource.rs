@@ -114,6 +114,22 @@ fn query_value(value: &Value) -> String {
 }
 
 /// The request that activating control makes, or None if it has no href.
+/// The relation types a user agent offers commands for following.
+pub const NAVIGATION_RELATIONS: [&str; 5] = ["next", "prev", "up", "collection", "item"];
+
+/// The control following `rel` uses: the first in tree order whose rels
+/// include it.
+pub fn control_for(tree: &Tree, rel: &str) -> Option<NodeId> {
+	let mut stack = vec![tree.root()];
+	while let Some(node) = stack.pop() {
+		if tree.is_control(node) && tree.attribute(node, "rels").and_then(Value::as_array).is_some_and(|rels| rels.iter().any(|r| r == rel)) {
+			return Some(node);
+		}
+		stack.extend(tree.children(node).into_iter().rev().map(|(_, child)| child));
+	}
+	None
+}
+
 pub fn activation_request(tree: &Tree, control: NodeId, base: &Url, capabilities: &Capabilities) -> Option<Request> {
 	let href = tree.attribute(control, "href")?.as_str()?;
 	let mut url = base.join(href).ok()?;

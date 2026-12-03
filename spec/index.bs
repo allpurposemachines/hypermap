@@ -418,8 +418,10 @@ did not ask for.
 These relation types describe a control's place in a structure of resources.
 User agents MAY provide their own commands for following them, in their own
 interface or API, such as "next page" or "up". Following one calls
-{{Hypermap/use()}} on the first control in tree order that has the relation
-type, which dispatches a <a>use event</a> as usual. User agents MAY also treat `next` as a `prefetch`
+{{Hypermap/use()}} on the first control in tree order (depth first, keys in
+order) whose `rels` include the relation type, which dispatches a <a>use
+event</a> as usual; event-only controls count. {{HypermapFrame/follow()}} is
+the polyfill's command for it. User agents MAY also treat `next` as a `prefetch`
 hint.
 
 : `next`
@@ -1356,6 +1358,7 @@ interface HypermapFrame : EventTarget {
   Promise&lt;undefined> navigate(USVString url);
   Promise&lt;undefined> back();
   Promise&lt;undefined> forward();
+  Promise&lt;undefined> follow(DOMString rel);
   undefined close();
 };
 </pre>
@@ -1388,10 +1391,18 @@ interface HypermapFrame : EventTarget {
   again with GET. Reject with an "{{InvalidStateError}}" {{DOMException}} if
   there is none.</dd>
 
+  <dt><code><var>frame</var>.follow(<var>rel</var>)</code></dt>
+  <dd>Follows a <a href="#navigation-relations">navigation relation
+  type</a>: calls {{Hypermap/use()}} on the first control in tree order
+  whose `rels` include <var>rel</var>. Rejects with a {{TypeError}} if
+  <var>rel</var> isn't one of `next`, `prev`, `up`, `collection` and
+  `item`, and with a "{{NotFoundError}}" {{DOMException}} if there is no
+  such control.</dd>
+
   <dt><code><var>frame</var>.close()</code></dt>
   <dd>Stops the frame's scripts, discards its resource, and fires `close`.
-  Afterwards, {{HypermapFrame/navigate()}}, {{HypermapFrame/back()}} and
-  {{HypermapFrame/forward()}} reject with an "{{InvalidStateError}}"
+  Afterwards, {{HypermapFrame/navigate()}}, {{HypermapFrame/back()}},
+  {{HypermapFrame/forward()}} and {{HypermapFrame/follow()}} reject with an "{{InvalidStateError}}"
   {{DOMException}}.</dd>
 </dl>
 

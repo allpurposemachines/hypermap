@@ -191,6 +191,12 @@ impl Daemon {
 				let _ = tokio::time::timeout(LOAD_WAIT, frame.loaded()).await;
 				DaemonReply::ok()
 			}
+			DaemonCommand::Follow { tab, rel } => {
+				let (_, frame) = self.resolve(&tab)?;
+				frame.follow(&rel).await.map_err(|e| page_error(e.to_string()))?;
+				let _ = tokio::time::timeout(LOAD_WAIT, frame.loaded()).await;
+				DaemonReply::ok()
+			}
 			DaemonCommand::Back { tab } => {
 				let (_, frame) = self.resolve(&tab)?;
 				frame.back().await.map_err(|e| page_error(e.to_string()))?;

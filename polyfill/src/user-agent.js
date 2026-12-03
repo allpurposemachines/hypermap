@@ -3,7 +3,7 @@
 
 import { discard, Hypermap, setActivation, setUrl } from './hypermap.js';
 import { HypermapList, HypermapMap, isControl } from './nodes.js';
-import { activationRequest, capabilityFor, parseResource } from './resource.js';
+import { activationRequest, capabilityFor, controlFor, navigationRelations, parseResource } from './resource.js';
 import { createIframeRealm } from './sandbox/frame.js';
 import { ScriptHost } from './scripts.js';
 import { ScriptServices, defaultStore } from './services.js';
@@ -127,6 +127,21 @@ export class HypermapFrame extends EventTarget {
 			throw invalidState('There is no later entry in this frame\'s history');
 		}
 		await this.#traverse(this.#index + 1);
+	}
+
+	// Uses the first control in tree order with a navigation relation type,
+	// as a person following "next page" or "up" would.
+	async follow(rel) {
+		this.#checkOpen();
+		if (!navigationRelations.includes(rel)) {
+			throw new TypeError(`${rel} isn't a navigation relation type: follow() takes one of ${navigationRelations.join(', ')}`);
+		}
+		const hypermap = this.#hypermap;
+		const control = hypermap && controlFor(hypermap.root, rel);
+		if (!control) {
+			throw new DOMException(`There is no control with the relation type ${rel}`, 'NotFoundError');
+		}
+		await hypermap.use(control);
 	}
 
 	close() {

@@ -41,8 +41,6 @@ says otherwise, it applies to both.
 - **Attributes of list items:** lists and values inside lists can be given
   attributes in the model, but no serialisation can carry them, so they're
   lost by `toSource()` (#40).
-- **Navigation relation types:** no commands for following `next`, `prev`,
-  `up`, `collection` or `item` yet, which the spec allows (#40).
 
 ## Mech
 
