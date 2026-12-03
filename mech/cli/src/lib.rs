@@ -73,6 +73,8 @@ pub enum DaemonCommand {
 	Show { tab: String, path: Option<String>, color: bool },
 	Set { tab: String, path: String, value: String },
 	Use { tab: String, path: String, data: HashMap<String, String> },
+	/// Follow a navigation relation type, for next, prev, up, collection and
+	/// item.
 	Follow { tab: String, rel: String },
 	Back { tab: String },
 	Forward { tab: String },

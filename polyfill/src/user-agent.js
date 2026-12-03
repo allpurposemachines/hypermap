@@ -3,7 +3,7 @@
 
 import { discard, Hypermap, setActivation, setUrl } from './hypermap.js';
 import { HypermapList, HypermapMap, isControl } from './nodes.js';
-import { activationRequest, capabilityFor, controlFor, navigationRelations, parseResource } from './resource.js';
+import { activationRequest, capabilityFor, controlFor, parseResource } from './resource.js';
 import { createIframeRealm } from './sandbox/frame.js';
 import { ScriptHost } from './scripts.js';
 import { ScriptServices, defaultStore } from './services.js';
@@ -129,13 +129,18 @@ export class HypermapFrame extends EventTarget {
 		await this.#traverse(this.#index + 1);
 	}
 
-	// Uses the first control in tree order with a navigation relation type,
-	// as a person following "next page" or "up" would.
-	async follow(rel) {
+	// One method per navigation relation type, as a person following "next
+	// page" or "up" would. Clients never name relation types: those are for
+	// the user agent (spec: Relation Types).
+	next() { return this.#follow('next'); }
+	prev() { return this.#follow('prev'); }
+	up() { return this.#follow('up'); }
+	collection() { return this.#follow('collection'); }
+	item() { return this.#follow('item'); }
+
+	// Uses the first control in tree order whose rels include rel.
+	async #follow(rel) {
 		this.#checkOpen();
-		if (!navigationRelations.includes(rel)) {
-			throw new TypeError(`${rel} isn't a navigation relation type: follow() takes one of ${navigationRelations.join(', ')}`);
-		}
 		const hypermap = this.#hypermap;
 		const control = hypermap && controlFor(hypermap.root, rel);
 		if (!control) {

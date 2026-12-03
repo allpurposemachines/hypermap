@@ -18,7 +18,7 @@ mech - browse and interact with HyperMap resources
 
 *mech* use <tab:path> \[key=value ...]
 
-*mech* follow <tab> <rel>
+*mech* next|prev|up|collection|item <tab>
 
 *mech* back <tab>
 
@@ -104,10 +104,12 @@ them, until it stops.
 	with the control is presented, as long as the control's URL and method
 	haven't changed.
 
-*follow* <tab> <rel>
-	Use the first control, in the order *show* lists them, that the
-	resource marked with the navigation relation type <rel>: *next*,
-	*prev*, *up*, *collection* or *item*. Fails if there is none.
+*next* <tab>, *prev* <tab>, *up* <tab>, *collection* <tab>, *item* <tab>
+	Go to the next or previous resource in a series, the resource's parent,
+	the collection it's a member of, or the first item of the collection it
+	is, as the resource says: each uses the first control, in the order
+	*show* lists them, that the resource marked for it. Fails if there is
+	none.
 
 # TAB REFERENCES
 

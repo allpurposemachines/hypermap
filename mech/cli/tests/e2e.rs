@@ -145,10 +145,10 @@ fn browses_a_service_with_scripts_forms_and_capabilities() {
 	assert!(received.contains("auth=Biscuit%20secret"), "{received}");
 
 	mech.ok(&["back", "app"]);
-	let nothing = mech.run(&["follow", "app", "up"]);
+	let nothing = mech.run(&["up", "app"]);
 	assert!(!nothing.status.success());
 	assert_eq!(String::from_utf8_lossy(&nothing.stderr), "NotFoundError: There is no control with the relation type up\n");
-	mech.ok(&["follow", "app", "next"]);
+	mech.ok(&["next", "app"]);
 	assert_eq!(mech.ok(&["show", "app"]), "page: 2\n");
 	mech.ok(&["back", "app"]);
 	mech.ok(&["use", "app:next"]);

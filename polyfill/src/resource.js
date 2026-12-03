@@ -80,9 +80,6 @@ const queryValue = (value) => {
 	return typeof value === 'object' ? JSON.stringify(value) : String(value);
 };
 
-// The relation types a user agent offers commands for following.
-export const navigationRelations = ['next', 'prev', 'up', 'collection', 'item'];
-
 // The control following rel uses: the first in tree order whose rels
 // include it, or null.
 export const controlFor = (root, rel) => {

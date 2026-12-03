@@ -145,18 +145,33 @@ describe('following relation types', () => {
 		});
 		const used = vi.fn();
 		frame.hypermap.addEventListener('use', used);
-		await frame.follow('next');
+		await frame.next();
 		expect(used).toHaveBeenCalledTimes(1);
 		expect(frame.url).toBe(second);
 		expect(frame.hypermap.node('/page').value).toBe(2);
 	});
 
-	it('rejects when there is no such control, or the relation type is not for navigation', async () => {
+	it('has a method for each navigation relation type, and nothing that takes a relation type', async () => {
+		const pages = {};
+		for (const rel of ['prev', 'up', 'collection', 'item']) {
+			pages[rel] = await define({ body: { reached: rel } });
+		}
+		const { frame } = await open({
+			body: Object.fromEntries(Object.entries(pages).map(([rel, href]) => [rel, { '#': { href, rels: [rel] } }])),
+		});
+		for (const rel of ['prev', 'up', 'collection', 'item']) {
+			await frame[rel]();
+			expect(frame.hypermap.node('/reached').value).toBe(rel);
+			await frame.back();
+		}
+		expect(frame.follow).toBeUndefined();
+	});
+
+	it('rejects when there is no such control, or the frame is closed', async () => {
 		const { frame } = await open({ body: { a: { '#': { href: 'x', rels: ['prefetch'] } } } });
-		await expect(frame.follow('next')).rejects.toMatchObject({ name: 'NotFoundError' });
-		await expect(frame.follow('prefetch')).rejects.toBeInstanceOf(TypeError);
+		await expect(frame.next()).rejects.toMatchObject({ name: 'NotFoundError' });
 		frame.close();
-		await expect(frame.follow('next')).rejects.toMatchObject({ name: 'InvalidStateError' });
+		await expect(frame.up()).rejects.toMatchObject({ name: 'InvalidStateError' });
 	});
 });
 

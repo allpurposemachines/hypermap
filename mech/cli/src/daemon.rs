@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use mech_core::frame::Frame;
 use mech_core::page::PageOptions;
+use mech_core::resource::Relation;
 use mech_core::services::{FileStore, Services};
 use mech_realm_v8::V8RealmHost;
 use serde_json::{Map, Value};
@@ -193,7 +194,8 @@ impl Daemon {
 			}
 			DaemonCommand::Follow { tab, rel } => {
 				let (_, frame) = self.resolve(&tab)?;
-				frame.follow(&rel).await.map_err(|e| page_error(e.to_string()))?;
+				let rel = Relation::ALL.into_iter().find(|r| r.name() == rel).ok_or_else(|| page_error(format!("No command follows {rel}")))?;
+				frame.follow(rel).await.map_err(|e| page_error(e.to_string()))?;
 				let _ = tokio::time::timeout(LOAD_WAIT, frame.loaded()).await;
 				DaemonReply::ok()
 			}

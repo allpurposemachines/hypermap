@@ -10,7 +10,7 @@ use mech_core::frame::{Fetch, Frame, HttpResponse};
 use mech_core::network::AddressSpace;
 use mech_core::page::PageOptions;
 use mech_core::realm::{RealmChannel, RealmHost};
-use mech_core::resource::Request;
+use mech_core::resource::{Relation, Request};
 use mech_core::{Error, ErrorName};
 use serde_json::{Value, json};
 use url::Url;
@@ -264,11 +264,10 @@ fn follows_navigation_relation_types() {
 		network.resource("https://a.example/2", json!({ "page": 2 }));
 		let frame = frame(&network);
 		frame.navigate("https://a.example/").await.unwrap();
-		assert_eq!(frame.follow("prev").await.unwrap_err().name, ErrorName::NotFoundError);
-		assert_eq!(frame.follow("prefetch").await.unwrap_err().name, ErrorName::TypeError);
-		frame.follow("next").await.unwrap();
+		assert_eq!(frame.follow(Relation::Prev).await.unwrap_err().name, ErrorName::NotFoundError);
+		frame.follow(Relation::Next).await.unwrap();
 		assert_eq!(frame.url().unwrap().as_str(), "https://a.example/2");
 		frame.close();
-		assert_eq!(frame.follow("next").await.unwrap_err().name, ErrorName::InvalidStateError);
+		assert_eq!(frame.follow(Relation::Next).await.unwrap_err().name, ErrorName::InvalidStateError);
 	});
 }

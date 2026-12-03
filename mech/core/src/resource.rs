@@ -113,9 +113,31 @@ fn query_value(value: &Value) -> String {
 	}
 }
 
-/// The request that activating control makes, or None if it has no href.
-/// The relation types a user agent offers commands for following.
-pub const NAVIGATION_RELATIONS: [&str; 5] = ["next", "prev", "up", "collection", "item"];
+/// The navigation relation types, which user agents offer commands for
+/// following. Clients name the command, never the relation type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Relation {
+	Next,
+	Prev,
+	Up,
+	Collection,
+	Item,
+}
+
+impl Relation {
+	pub const ALL: [Relation; 5] = [Relation::Next, Relation::Prev, Relation::Up, Relation::Collection, Relation::Item];
+
+	/// Its name in a control's rels.
+	pub fn name(self) -> &'static str {
+		match self {
+			Relation::Next => "next",
+			Relation::Prev => "prev",
+			Relation::Up => "up",
+			Relation::Collection => "collection",
+			Relation::Item => "item",
+		}
+	}
+}
 
 /// The control following `rel` uses: the first in tree order whose rels
 /// include it.
@@ -130,6 +152,7 @@ pub fn control_for(tree: &Tree, rel: &str) -> Option<NodeId> {
 	None
 }
 
+/// The request that activating control makes, or None if it has no href.
 pub fn activation_request(tree: &Tree, control: NodeId, base: &Url, capabilities: &Capabilities) -> Option<Request> {
 	let href = tree.attribute(control, "href")?.as_str()?;
 	let mut url = base.join(href).ok()?;

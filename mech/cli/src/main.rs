@@ -56,12 +56,30 @@ enum Commands {
 		#[arg(value_name = "KEY=VALUE")]
 		data: Vec<String>,
 	},
-	/// Use a tab's first control with a navigation relation type
-	Follow {
+	/// Go to the next resource in a series, as the resource says
+	Next {
 		#[arg(value_name = "TAB")]
 		tab: String,
-		#[arg(value_parser = ["next", "prev", "up", "collection", "item"])]
-		rel: String,
+	},
+	/// Go to the previous resource in a series, as the resource says
+	Prev {
+		#[arg(value_name = "TAB")]
+		tab: String,
+	},
+	/// Go up to the resource's parent, as the resource says
+	Up {
+		#[arg(value_name = "TAB")]
+		tab: String,
+	},
+	/// Go to the collection the resource is a member of
+	Collection {
+		#[arg(value_name = "TAB")]
+		tab: String,
+	},
+	/// Go to the first member of the collection the resource is
+	Item {
+		#[arg(value_name = "TAB")]
+		tab: String,
 	},
 	/// Go back in a tab's history
 	Back {
@@ -120,7 +138,11 @@ fn main() {
 			let data: HashMap<String, String> = data.iter().filter_map(|pair| pair.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect();
 			send(&DaemonCommand::Use { tab, path, data });
 		}
-		Commands::Follow { tab, rel } => send(&DaemonCommand::Follow { tab, rel }),
+		Commands::Next { tab } => send(&DaemonCommand::Follow { tab, rel: "next".into() }),
+		Commands::Prev { tab } => send(&DaemonCommand::Follow { tab, rel: "prev".into() }),
+		Commands::Up { tab } => send(&DaemonCommand::Follow { tab, rel: "up".into() }),
+		Commands::Collection { tab } => send(&DaemonCommand::Follow { tab, rel: "collection".into() }),
+		Commands::Item { tab } => send(&DaemonCommand::Follow { tab, rel: "item".into() }),
 		Commands::Back { tab } => send(&DaemonCommand::Back { tab }),
 		Commands::Forward { tab } => send(&DaemonCommand::Forward { tab }),
 		Commands::Fork { tab, name } => send(&DaemonCommand::Fork { tab, name }),
