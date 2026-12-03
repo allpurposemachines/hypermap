@@ -430,12 +430,35 @@ export const releaseRoot = (node) => setOwnerOf(node, null);
 
 export { parentOf };
 
+// A list index in a children member: canonical, as JSON Pointer writes them.
+const canonicalIndex = /^(0|[1-9][0-9]*)$/;
+
 // Builds a tree iteratively, so deep nesting can't overflow the stack.
 // onAttributes, if given, sees every raw attributes object along with its
 // node, which is how the user agent takes capabilities.
 export const build = (json, onAttributes) => {
 	const root = makeNode(json);
 	const stack = root instanceof HypermapValue ? [] : [[root, json]];
+	// A list's children member, until its items are built.
+	const pending = new Map();
+	// Gives a parent's lists and values their attributes from its children
+	// member: by key for a map, by index for a list.
+	const describeChildren = (parent, children) => {
+		for (const key of Object.keys(children)) {
+			const entry = children[key];
+			const child = parent instanceof HypermapList
+				? (canonicalIndex.test(key) ? listChildren(parent)[Number(key)] : undefined)
+				: mapChildren(parent).get(key);
+			if (!child || child instanceof HypermapMap || !isPlainObject(entry)) {
+				continue;
+			}
+			setAttributesOf(child, readAttributes(entry));
+			onAttributes?.(child, entry);
+			if (child instanceof HypermapList && isPlainObject(entry.children)) {
+				pending.set(child, entry.children);
+			}
+		}
+	};
 	while (stack.length > 0) {
 		const [node, source] = stack.pop();
 		if (node instanceof HypermapList) {
@@ -447,6 +470,10 @@ export const build = (json, onAttributes) => {
 				if (!(child instanceof HypermapValue)) {
 					stack.push([child, item]);
 				}
+			}
+			if (pending.has(node)) {
+				describeChildren(node, pending.get(node));
+				pending.delete(node);
 			}
 			continue;
 		}
@@ -470,14 +497,7 @@ export const build = (json, onAttributes) => {
 			setAttributesOf(node, readAttributes(raw));
 			onAttributes?.(node, raw);
 			if (isPlainObject(raw.children)) {
-				for (const key of Object.keys(raw.children)) {
-					const entry = raw.children[key];
-					const child = node.at(key);
-					if (child && !(child instanceof HypermapMap) && isPlainObject(entry)) {
-						setAttributesOf(child, readAttributes(entry));
-						onAttributes?.(child, entry);
-					}
-				}
+				describeChildren(node, raw.children);
 			}
 		}
 	}
@@ -511,12 +531,48 @@ const thaw = (value) => {
 
 const isEmpty = (object) => Object.keys(object).length === 0;
 
+// A list's or value's entry in its parent's children member: its
+// attributes, and for a list, the entries of its own lists and values by
+// index. Null if there's nothing to say. Maps in lists carry their own #.
+const childEntry = (top) => {
+	const entries = new Map();
+	const stack = [[top, false]];
+	while (stack.length > 0) {
+		const [node, visited] = stack.pop();
+		if (node instanceof HypermapList && !visited) {
+			stack.push([node, true]);
+			for (const child of listChildren(node)) {
+				if (!(child instanceof HypermapMap)) {
+					stack.push([child, false]);
+				}
+			}
+			continue;
+		}
+		const entry = thaw(attributesOf(node));
+		if (node instanceof HypermapList) {
+			const children = {};
+			listChildren(node).forEach((child, index) => {
+				const described = entries.get(child);
+				if (described) {
+					defineEntry(children, String(index), described);
+				}
+			});
+			if (!isEmpty(children)) {
+				defineEntry(entry, 'children', children);
+			}
+		}
+		entries.set(node, isEmpty(entry) ? null : entry);
+	}
+	return entries.get(top);
+};
+
 const sourceAttributes = (map) => {
 	const attributes = thaw(attributesOf(map));
 	const children = {};
 	for (const [key, child] of mapChildren(map)) {
-		if (!(child instanceof HypermapMap) && !isEmpty(attributesOf(child))) {
-			defineEntry(children, key, thaw(attributesOf(child)));
+		const entry = child instanceof HypermapMap ? null : childEntry(child);
+		if (entry) {
+			defineEntry(children, key, entry);
 		}
 	}
 	if (!isEmpty(children)) {

@@ -127,4 +127,4 @@ const operation = fc.oneof(
 	}),
 );
 
-export const arbitraries = { primitive, plainJson, document, messyDocument, operation };
+export const arbitraries = { primitive, plainJson, document, messyDocument, operation, extensions };

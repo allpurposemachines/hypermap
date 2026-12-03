@@ -47,6 +47,33 @@
 			"capabilities": {}
 		},
 		{
+			"name": "a list's children gives its lists and values attributes by index, at any depth",
+			"url": "https://a.example/r/",
+			"text": "{\"#\":{\"children\":{\"l\":{\"scripts\":[\"/l.js\"],\"children\":{\"0\":{\"scripts\":[\"/v.js\"]},\"1\":{\"children\":{\"0\":{\"rels\":[\"x\"]}}}}}}},\"l\":[\"v\",[true],{}]}",
+			"source": {"#":{"children":{"l":{"scripts":["/l.js"],"children":{"0":{"scripts":["/v.js"]},"1":{"children":{"0":{"rels":["x"]}}}}}}},"l":["v",[true],{}]},
+			"view": {"l":["v",[true],{}]},
+			"encoding": [0,null,[["l",[1,{"scripts":["/l.js"]},[[2,{"scripts":["/v.js"]},"v"],[1,null,[[2,{"rels":["x"]},true]]],[0,null,[]]]]]]],
+			"capabilities": {}
+		},
+		{
+			"name": "a list's children ignores maps, indices out of range or not in canonical form, and invalid entries",
+			"url": "https://a.example/r/",
+			"text": "{\"#\":{\"children\":{\"l\":{\"children\":{\"0\":1,\"2\":{\"href\":\"/ignored\"},\"3\":{\"rels\":[\"c\"]},\"01\":{\"rels\":[\"a\"]},\"-1\":{\"rels\":[\"b\"]},\"x\":{\"rels\":[\"d\"]},\"1.0\":{\"rels\":[\"e\"]}}}}},\"l\":[1,2,{}]}",
+			"source": {"l":[1,2,{}]},
+			"view": {"l":[1,2,{}]},
+			"encoding": [0,null,[["l",[1,null,[[2,null,1],[2,null,2],[0,null,[]]]]]]],
+			"capabilities": {}
+		},
+		{
+			"name": "children on a value's entry is ignored",
+			"url": "https://a.example/r/",
+			"text": "{\"#\":{\"children\":{\"v\":{\"rels\":[\"r\"],\"children\":{\"0\":{\"rels\":[\"x\"]}}}}},\"v\":\"s\"}",
+			"source": {"#":{"children":{"v":{"rels":["r"]}}},"v":"s"},
+			"view": {"v":"s"},
+			"encoding": [0,null,[["v",[2,{"rels":["r"]},"s"]]]],
+			"capabilities": {}
+		},
+		{
 			"name": "capabilities are taken out of the tree",
 			"url": "https://a.example/r/",
 			"text": "{\"c\":{\"#\":{\"href\":\"x\",\"capability\":\"token\"}},\"o\":{\"#\":{\"href\":\"y\",\"capability\":{\"profile\":\"p\",\"token\":\"t\"}}},\"bad\":{\"#\":{\"href\":\"z\",\"capability\":1}},\"#\":{\"children\":{\"l\":{\"capability\":\"t\"}}},\"l\":[]}",

@@ -329,15 +329,7 @@ impl Tree {
 					self.node_mut(map).attributes = attributes::read(raw);
 					on_attributes(self, map, raw);
 					if let Some(Value::Object(children)) = raw.get("children") {
-						for (key, entry) in children {
-							let child = self.child(map, &Key::Name(key.clone()));
-							if let (Some(child), Value::Object(entry)) = (child, entry)
-								&& self.kind(child) != Kind::Map
-							{
-								self.node_mut(child).attributes = attributes::read(entry);
-								on_attributes(self, child, entry);
-							}
-						}
+						self.describe_children(map, children, on_attributes);
 					}
 				}
 				map
@@ -345,6 +337,35 @@ impl Tree {
 			primitive => self.alloc(Content::Value(normalize(primitive))),
 		};
 		Ok(node)
+	}
+
+	/// Gives a parent's lists and values their attributes from its children
+	/// member: by key for a map, by canonical index for a list.
+	fn describe_children(&mut self, parent: NodeId, children: &Map<String, Value>, on_attributes: &mut impl FnMut(&Tree, NodeId, &Map<String, Value>)) {
+		let list = self.kind(parent) == Kind::List;
+		for (key, entry) in children {
+			let key = if list {
+				match pointer::array_index(key) {
+					Some(index) => Key::Index(index),
+					None => continue,
+				}
+			} else {
+				Key::Name(key.clone())
+			};
+			let (Some(child), Value::Object(entry)) = (self.child(parent, &key), entry) else {
+				continue;
+			};
+			if self.kind(child) == Kind::Map {
+				continue;
+			}
+			self.node_mut(child).attributes = attributes::read(entry);
+			on_attributes(self, child, entry);
+			if let Some(Value::Object(grandchildren)) = entry.get("children")
+				&& self.kind(child) == Kind::List
+			{
+				self.describe_children(child, grandchildren, on_attributes);
+			}
+		}
 	}
 
 	/// Decodes a node encoding, which may come from an untrusted realm, so
@@ -430,16 +451,30 @@ impl Tree {
 
 	fn source_attributes(&self, map: NodeId) -> Option<Map<String, Value>> {
 		let mut attributes = self.attributes(map).clone();
-		let children: Map<String, Value> = self
-			.children(map)
-			.into_iter()
-			.filter(|(_, child)| self.kind(*child) != Kind::Map && !self.attributes(*child).is_empty())
-			.map(|(key, child)| (key.to_token(), Value::Object(self.attributes(child).clone())))
-			.collect();
-		if !children.is_empty() {
+		if let Some(children) = self.children_entries(map) {
 			attributes.insert("children".into(), Value::Object(children));
 		}
 		(!attributes.is_empty()).then_some(attributes)
+	}
+
+	// A parent's children member: the entries of its lists and values, by key
+	// or index. Maps carry their own #.
+	fn children_entries(&self, parent: NodeId) -> Option<Map<String, Value>> {
+		let children: Map<String, Value> = self
+			.children(parent)
+			.into_iter()
+			.filter(|(_, child)| self.kind(*child) != Kind::Map)
+			.filter_map(|(key, child)| {
+				let mut entry = self.attributes(child).clone();
+				if self.kind(child) == Kind::List
+					&& let Some(grandchildren) = self.children_entries(child)
+				{
+					entry.insert("children".into(), Value::Object(grandchildren));
+				}
+				(!entry.is_empty()).then(|| (key.to_token(), Value::Object(entry)))
+			})
+			.collect();
+		(!children.is_empty()).then_some(children)
 	}
 
 	/// The view: data, with controls marked.

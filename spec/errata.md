@@ -38,9 +38,6 @@ says otherwise, it applies to both.
 - **Concurrent list edits:** replica sync converges but doesn't transform
   indices, so a script's concurrent insert can land at a different place than
   intended (#39).
-- **Attributes of list items:** lists and values inside lists can be given
-  attributes in the model, but no serialisation can carry them, so they're
-  lost by `toSource()` (#40).
 
 ## Mech
 

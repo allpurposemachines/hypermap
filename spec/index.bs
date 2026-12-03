@@ -450,9 +450,18 @@ attributes of the object's array and primitive children, which cannot carry a
 `scripts` applies to lists and values; the mechanism also gives future
 members, such as documentation or form field constraints, somewhere to go.
 
+An array's entry in `children` may itself have a `children` member, which
+holds the attributes of the array's own array and primitive items, keyed by
+index, and so on at any depth. An index is a non-negative integer in decimal
+without leading zeros, as a JSON Pointer writes it. Other keys, indices past
+the end of the array, entries for objects (which carry their own `#`),
+entries that are not objects, and a `children` member in a primitive's entry
+are ignored.
+
 <div class="note">
-A list or value inside a list has no parent object to hold its attributes, so
-such attributes cannot be serialized.
+Indices describe the array as serialized. Once parsed, attributes belong to
+their nodes and stay with them as the array changes; serializing writes the
+indices the array has then.
 </div>
 
 <div class="example" id="example-children">
@@ -460,10 +469,13 @@ such attributes cannot be serialized.
 {
   "#": {
     "children": {
-      "todos": { "acme:sortable": true }
+      "todos": {
+        "acme:sortable": true,
+        "children": { "1": { "acme:done": true } }
+      }
     }
   },
-  "todos": [],
+  "todos": ["Milk", "Eggs"],
   "newTodo": {
     "#": {
       "href": "/todos/",
@@ -477,7 +489,8 @@ such attributes cannot be serialized.
 }
 </pre>
 
-The `todos` list and the `title` value have attributes, held by their parents.
+The `todos` list, its second item and the `title` value have attributes,
+held by their parents.
 </div>
 
 <h3 id="value-types">Value Types</h3>

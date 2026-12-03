@@ -56,6 +56,22 @@ describe('parsing and serialising', () => {
 		}));
 	});
 
+	it('keeps attributes set on any node under a map, lists and values in lists included', () => {
+		const setting = fc.array(fc.tuple(fc.nat(), arbitraries.extensions), { maxLength: 6 });
+		assert(fc.property(arbitraries.document, setting, (json, settings) => {
+			const root = HypermapMap.from({ r: json });
+			const nodes = allNodes(root);
+			for (const [index, attributes] of settings) {
+				const node = nodes[index % nodes.length];
+				for (const [name, value] of Object.entries(attributes)) {
+					node.setAttribute(name, value);
+				}
+			}
+			const copy = HypermapNode.from(root.toSource());
+			expect(allNodes(copy).map((node) => node.attributes)).toEqual(nodes.map((node) => node.attributes));
+		}));
+	});
+
 	it('normalises anything else: parsing the source again gives the same source', () => {
 		assert(fc.property(arbitraries.messyDocument, (json) => {
 			let source;

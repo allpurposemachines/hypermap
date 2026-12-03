@@ -393,6 +393,24 @@ describe('toSource()', () => {
 		expect(from(json).toSource()).toEqual(json);
 	});
 
+	it('writes the attributes of lists and values in lists by index, at any depth', () => {
+		const map = HypermapMap.from({ l: ['v', [1, 2], { a: 1 }] });
+		map.at('l').at(0).setAttribute('x:v', 1);
+		map.at('l').at(1).at(1).setAttribute('x:w', 2);
+		map.at('l').at(2).setAttribute('x:m', 3);
+		expect(map.toSource()).toEqual({
+			'#': { children: { l: { children: { 0: { 'x:v': 1 }, 1: { children: { 1: { 'x:w': 2 } } } } } } },
+			l: ['v', [1, 2], { '#': { 'x:m': 3 }, a: 1 }],
+		});
+	});
+
+	it('keeps list items\' attributes with them as the list changes', () => {
+		const map = HypermapMap.from({ l: ['a', 'b'] });
+		map.at('l').at(1).setAttribute('x:b', 1);
+		map.at('l').insert(0, 'z');
+		expect(map.toSource()).toEqual({ '#': { children: { l: { children: { 2: { 'x:b': 1 } } } } }, l: ['z', 'a', 'b'] });
+	});
+
 	it('writes changed child attributes back into the parent', () => {
 		const map = HypermapMap.from({ l: [] });
 		map.at('l').setAttribute('x:y', 1);
