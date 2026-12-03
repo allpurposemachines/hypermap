@@ -43,8 +43,6 @@ says otherwise, it applies to both.
   lost by `toSource()` (#40).
 - **Navigation relation types:** no commands for following `next`, `prev`,
   `up`, `collection` or `item` yet, which the spec allows (#40).
-- **Transient observers:** mutation observers don't follow nodes after they're
-  removed from an observed subtree, as the DOM's do until the next delivery (#40).
 
 ## Mech
 

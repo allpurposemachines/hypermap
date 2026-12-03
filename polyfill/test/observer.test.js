@@ -86,6 +86,54 @@ describe('HypermapMutationObserver', () => {
 		expect(deep.mock.calls[0][0].map((r) => r.type)).toEqual(['value', 'children']);
 	});
 
+	it('follows a removed node until the next delivery, as the DOM does', async () => {
+		const root = HypermapNode.from({ a: { b: { c: 1 } } });
+		const records = [];
+		new HypermapMutationObserver((r) => records.push(...r)).observe(root, { children: true, values: true, subtree: true });
+		const a = root.at('a');
+		root.delete('a');
+		a.at('b').at('c').value = 2;
+		a.at('b').set('d', 3);
+		await settle();
+		expect(records.map((r) => [r.type, r.target.key, r.key])).toEqual([
+			['children', null, 'a'],
+			['value', 'c', null],
+			['children', 'b', 'd'],
+		]);
+		records.length = 0;
+		a.at('b').at('c').value = 4;
+		await settle();
+		expect(records).toEqual([]);
+	});
+
+	it('follows only for subtree observers, with their options', async () => {
+		const root = HypermapNode.from({ a: { b: 1 } });
+		const shallow = vi.fn();
+		const childrenOnly = vi.fn();
+		new HypermapMutationObserver(shallow).observe(root, { children: true, values: true });
+		new HypermapMutationObserver(childrenOnly).observe(root, { children: true, subtree: true });
+		const a = root.at('a');
+		root.delete('a');
+		a.at('b').value = 2;
+		a.set('c', 3);
+		await settle();
+		expect(shallow.mock.calls.flatMap(([r]) => r.map((x) => x.key))).toEqual(['a']);
+		expect(childrenOnly.mock.calls.flatMap(([r]) => r.map((x) => x.key))).toEqual(['a', 'c']);
+	});
+
+	it('stops following removed nodes after disconnect()', async () => {
+		const root = HypermapNode.from({ a: { b: 1 } });
+		const callback = vi.fn();
+		const observer = new HypermapMutationObserver(callback);
+		observer.observe(root, { values: true, subtree: true });
+		const a = root.at('a');
+		root.delete('a');
+		observer.disconnect();
+		a.at('b').value = 2;
+		await settle();
+		expect(callback).not.toHaveBeenCalled();
+	});
+
 	it('records both sides of a move', async () => {
 		const root = HypermapNode.from({ from: { x: 1 }, to: {} });
 		const records = [];

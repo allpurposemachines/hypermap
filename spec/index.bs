@@ -1062,6 +1062,11 @@ changes to the node itself are observed unless `subtree` is true. Each
 observer gets one record per change, however many of its registrations match,
 with an old value if any of them asked for one.
 
+As with the DOM's transient registered observers, a node removed from under a
+registration with `subtree` stays observed by it, with the same options,
+until the observer's callback is next called, so changes made to the node
+straight after its removal are still recorded.
+
 <h2 id="scripts">Scripts</h2>
 
 HyperMap supports code on demand: servers can declare scripts in their

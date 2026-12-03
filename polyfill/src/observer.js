@@ -14,6 +14,8 @@ const recordToken = Symbol('HypermapMutationRecord');
 let enqueue;
 let deliver;
 let observerId;
+let addTransient;
+let removeTransients;
 let isNode = () => false;
 
 const report = (error) => {
@@ -95,6 +97,8 @@ export class HypermapMutationObserver {
 	#callback;
 	#records = [];
 	#nodes = new Set();
+	// Nodes this observer follows only until it's next notified
+	#transient = new Set();
 	#id = nextObserverId++;
 
 	constructor(callback) {
@@ -114,8 +118,9 @@ export class HypermapMutationObserver {
 			list = [];
 			registrations.set(node, list);
 		}
-		const existing = list.find((registration) => registration.observer === this);
+		const existing = list.find((registration) => registration.observer === this && !registration.source);
 		if (existing) {
+			removeTransients(this, (registration) => registration.source === existing);
 			existing.options = normalised;
 		} else {
 			list.push({ observer: this, options: normalised });
@@ -125,13 +130,14 @@ export class HypermapMutationObserver {
 	}
 
 	disconnect() {
-		for (const node of this.#nodes) {
+		for (const node of [...this.#nodes, ...this.#transient]) {
 			const list = registrations.get(node);
-			const index = list.findIndex((registration) => registration.observer === this);
-			list.splice(index, 1);
-			registrationCount--;
+			const kept = list.filter((registration) => registration.observer !== this);
+			registrationCount -= list.length - kept.length;
+			registrations.set(node, kept);
 		}
 		this.#nodes.clear();
+		this.#transient.clear();
 		this.#records = [];
 		pending.delete(this);
 	}
@@ -159,6 +165,24 @@ export class HypermapMutationObserver {
 			}
 		};
 		observerId = (observer) => observer.#id;
+		addTransient = (observer, node, source) => {
+			const list = registrations.get(node) ?? [];
+			list.push({ observer, options: source.options, source });
+			registrations.set(node, list);
+			registrationCount++;
+			observer.#transient.add(node);
+		};
+		removeTransients = (observer, which = () => true) => {
+			for (const node of observer.#transient) {
+				const list = registrations.get(node);
+				const kept = list.filter((registration) => registration.observer !== observer || !registration.source || !which(registration));
+				registrationCount -= list.length - kept.length;
+				registrations.set(node, kept);
+				if (!kept.some((registration) => registration.observer === observer && registration.source)) {
+					observer.#transient.delete(node);
+				}
+			}
+		};
 	}
 }
 
@@ -172,6 +196,7 @@ const notify = () => {
 		const observers = [...pending].sort((a, b) => observerId(a) - observerId(b));
 		pending.clear();
 		for (const observer of observers) {
+			removeTransients(observer);
 			deliver(observer);
 		}
 	}
@@ -228,6 +253,21 @@ export const withoutRecords = (fn) => {
 
 export const hasTaps = () => tapCount > 0;
 
+// As the DOM's transient registered observers: a node removed from under a
+// subtree registration stays observed by it until its observer is next
+// notified, so changes made to it straight after are still seen.
+const followRemoved = (parent, removedNodes, parentOf) => {
+	for (let node = parent; node; node = parentOf(node)) {
+		for (const registration of registrations.get(node) ?? []) {
+			if (registration.options.subtree) {
+				for (const removed of removedNodes) {
+					addTransient(registration.observer, removed, registration.source ?? registration);
+				}
+			}
+		}
+	}
+};
+
 // Queues a record for every observer interested in a change to target.
 // parentOf and keyOf walk the tree; they're passed in to keep this module
 // free of the node classes.
@@ -239,6 +279,9 @@ export const queueMutationRecord = (init, parentOf, keyOf) => {
 		return;
 	}
 	const { type, target, attributeName } = init;
+	if (type === 'children' && init.removedNodes?.length > 0) {
+		followRemoved(target, init.removedNodes, parentOf);
+	}
 	const interested = new Map();
 	for (let node = target; node; node = parentOf(node)) {
 		const list = registrations.get(node);
