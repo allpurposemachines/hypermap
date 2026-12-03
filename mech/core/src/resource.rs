@@ -144,8 +144,27 @@ pub fn activation_request(tree: &Tree, control: NodeId, base: &Url, capabilities
 		body = Some(serde_json::to_string(&Value::Object(fields)).unwrap());
 		headers.insert("Content-Type".into(), "application/json".into());
 	}
-	if let Some(Value::String(token)) = capabilities.capability_for(tree, control, base) {
-		headers.insert("Authorization".into(), format!("Biscuit {token}"));
+	if let Some(authorization) = capabilities.capability_for(tree, control, base).as_ref().and_then(presentation) {
+		headers.insert("Authorization".into(), authorization);
 	}
 	Some(Request { method, url, headers, body })
+}
+
+/// The Authorization header presenting a capability, or none for a profile
+/// the user agent doesn't know or a token that profile can't carry.
+fn presentation(capability: &Value) -> Option<String> {
+	match capability {
+		Value::String(token) => Some(format!("Biscuit {token}")),
+		Value::Object(object) if object.get("profile") == Some(&json!("bearer")) => {
+			let token = object.get("token")?.as_str()?;
+			b64token(token).then(|| format!("Bearer {token}"))
+		}
+		_ => None,
+	}
+}
+
+/// RFC 6750's b64token, all a Bearer credential may be.
+fn b64token(token: &str) -> bool {
+	let body = token.trim_end_matches('=');
+	!body.is_empty() && body.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~+/".contains(&b))
 }

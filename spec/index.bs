@@ -1584,8 +1584,34 @@ themselves:
     resource's <a>base URL</a>, and `method` are those it had when the
     resource was parsed. A client or script that changes either gets a
     request without the capability, so a capability can't be redirected to
-    another URL or used for another method. A default-profile capability is
-    presented as `Authorization: Biscuit` followed by the token.
+    another URL or used for another method.
+
+User agents present capabilities in these profiles, and no others:
+
+: The default profile
+:: Presented as `Authorization: Biscuit` followed by the token.
+: `bearer`
+:: An existing bearer credential, such as an API key or an OAuth access
+    token, presented as `Authorization: Bearer` followed by the token
+    [[!RFC6750]]. A token that isn't a `b64token` isn't presented. Bearer
+    capabilities can't be narrowed, so user agents don't delegate them.
+
+<div class="example">
+A service that already takes API keys puts its key in the controls it
+grants, and needs nothing in front of it:
+
+```json
+{
+  "orders": {
+    "#": {
+      "href": "/orders",
+      "method": "POST",
+      "capability": { "profile": "bearer", "token": "sk_live_4f9a" }
+    }
+  }
+}
+```
+</div>
 
 Issue: Profiles, binding capabilities to keys with HTTP Message Signatures,
 narrowing, handover and revocation are being designed in

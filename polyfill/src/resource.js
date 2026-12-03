@@ -98,9 +98,24 @@ export const activationRequest = (control, base, capabilities) => {
 		body = JSON.stringify(data);
 		headers['Content-Type'] = 'application/json';
 	}
-	const capability = capabilityFor(capabilities, control, base);
-	if (typeof capability === 'string') {
-		headers.Authorization = `Biscuit ${capability}`;
+	const authorization = presentation(capabilityFor(capabilities, control, base));
+	if (authorization) {
+		headers.Authorization = authorization;
 	}
 	return { method, url: url.href, headers, body };
+};
+
+// RFC 6750's b64token, all a Bearer credential may be.
+const b64token = /^[A-Za-z0-9\-._~+/]+=*$/;
+
+// The Authorization header presenting a capability, or null for a profile
+// the user agent doesn't know or a token that profile can't carry.
+const presentation = (capability) => {
+	if (typeof capability === 'string') {
+		return `Biscuit ${capability}`;
+	}
+	if (capability?.profile === 'bearer' && b64token.test(capability.token)) {
+		return `Bearer ${capability.token}`;
+	}
+	return null;
 };

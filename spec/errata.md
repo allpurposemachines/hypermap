@@ -33,8 +33,8 @@ says otherwise, it applies to both.
   `location` (the sandbox's own `data:` URL) and `history`. They only reach
   the sandbox: assigning to them breaks that script's realm, but can't
   navigate the frame or the page.
-- **Capabilities:** only string (default-profile) capabilities are presented,
-  as `Authorization: Biscuit <token>`; no binding, signing or narrowing (#33).
+- **Capabilities:** default-profile and `bearer` capabilities are presented,
+  but there's no binding, signing or narrowing yet (#33).
 - **Concurrent list edits:** replica sync converges but doesn't transform
   indices, so a script's concurrent insert can land at a different place than
   intended (#39).
@@ -57,6 +57,8 @@ says otherwise, it applies to both.
   more private networks (`V8RealmHost::reaching_local_networks`), but the
   `mech` command has no way for the user to allow it yet, per origin or at
   all.
+- **Capabilities:** as in the polyfill, default-profile and `bearer`
+  capabilities are presented, with no binding, signing or narrowing (#33).
 - **Classical key exchange:** Mech offers X25519MLKEM768 first, but doesn't
   yet warn when a server negotiates only a classical key exchange (reqwest
   doesn't expose the negotiated group).

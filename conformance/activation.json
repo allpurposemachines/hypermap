@@ -52,7 +52,36 @@
 			"request": { "method": "POST", "url": "https://a.example/r/x", "headers": { "Content-Type": "application/json", "Authorization": "Biscuit tok" }, "body": "{}" }
 		},
 		{
-			"name": "other profiles aren't presented yet",
+			"name": "a bearer capability is presented as a bearer token",
+			"url": "https://a.example/r/",
+			"text": "{\"c\":{\"#\":{\"href\":\"x\",\"method\":\"POST\",\"capability\":{\"profile\":\"bearer\",\"token\":\"sk_live-1.2~3+4/5==\"}}}}",
+			"control": "/c",
+			"request": { "method": "POST", "url": "https://a.example/r/x", "headers": { "Content-Type": "application/json", "Authorization": "Bearer sk_live-1.2~3+4/5==" }, "body": "{}" }
+		},
+		{
+			"name": "a bearer token that isn't a b64token isn't presented",
+			"url": "https://a.example/r/",
+			"text": "{\"c\":{\"#\":{\"href\":\"x\",\"capability\":{\"profile\":\"bearer\",\"token\":\"a b\\r\\nX-Evil: 1\"}}}}",
+			"control": "/c",
+			"request": { "method": "GET", "url": "https://a.example/r/x", "headers": {}, "body": null }
+		},
+		{
+			"name": "an empty bearer token isn't presented",
+			"url": "https://a.example/r/",
+			"text": "{\"c\":{\"#\":{\"href\":\"x\",\"capability\":{\"profile\":\"bearer\",\"token\":\"\"}}}}",
+			"control": "/c",
+			"request": { "method": "GET", "url": "https://a.example/r/x", "headers": {}, "body": null }
+		},
+		{
+			"name": "a bearer capability's href and method are fixed too",
+			"url": "https://a.example/r/",
+			"text": "{\"c\":{\"#\":{\"href\":\"x\",\"capability\":{\"profile\":\"bearer\",\"token\":\"k\"}}}}",
+			"edits": [{ "path": "/c", "name": "href", "value": "https://evil.example/" }],
+			"control": "/c",
+			"request": { "method": "GET", "url": "https://evil.example/", "headers": {}, "body": null }
+		},
+		{
+			"name": "unknown profiles aren't presented",
 			"url": "https://a.example/r/",
 			"text": "{\"c\":{\"#\":{\"href\":\"x\",\"capability\":{\"profile\":\"p\",\"token\":\"t\"}}}}",
 			"control": "/c",
