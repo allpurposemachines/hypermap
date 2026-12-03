@@ -25,6 +25,12 @@ Markup Shorthands: markdown yes, dfn yes
 		"publisher": "WICG",
 		"status": "Draft Community Group Report"
 	},
+	"FIPS-204": {
+		"title": "Module-Lattice-Based Digital Signature Standard",
+		"href": "https://doi.org/10.6028/NIST.FIPS.204",
+		"publisher": "NIST",
+		"date": "August 2024"
+	},
 	"ECMA-429": {
 		"title": "Minimum Common Web API",
 		"href": "https://ecma-international.org/publications-and-standards/standards/ecma-429/",
@@ -1422,6 +1428,8 @@ Connections over TLS, the user agent's and its scripts', MUST offer a
 hybrid post-quantum key exchange, such as X25519MLKEM768
 (<a href="https://datatracker.ietf.org/doc/draft-ietf-tls-ecdhe-mlkem/">draft-ietf-tls-ecdhe-mlkem</a>),
 and SHOULD prefer it. Browser-based user agents get this from the browser.
+Other user agents SHOULD warn when a server negotiates only a classical key
+exchange.
 
 <h3 id="loading">Loading</h3>
 
@@ -1503,6 +1511,14 @@ the client brings its own user agent. Services MUST send:
     naming `Authorization` explicitly, since `*` does not cover it.
 
 Services SHOULD send `Referrer-Policy: no-referrer`.
+
+Services served over TLS MUST support a hybrid post-quantum key exchange,
+such as X25519MLKEM768, so that what they send can't be recorded now and
+decrypted later; user agents offer one first (see [[#requests]]). A hybrid
+stays secure as long as either of its algorithms does. Services that sign or
+verify anything themselves, such as capabilities bound to keys, SHOULD use
+ML-DSA [[FIPS-204]], alone or combined with a classical algorithm, rather than
+a 256-bit elliptic curve such as P-256 or Ed25519 alone.
 
 Services MUST NOT make decisions based on the `Origin` header, including on
 WebSocket connections: scripts' requests carry `Origin: null`, the origin of

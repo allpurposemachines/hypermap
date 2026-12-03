@@ -57,6 +57,9 @@ says otherwise, it applies to both.
   more private networks (`V8RealmHost::reaching_local_networks`), but the
   `mech` command has no way for the user to allow it yet, per origin or at
   all.
+- **Classical key exchange:** Mech offers X25519MLKEM768 first, but doesn't
+  yet warn when a server negotiates only a classical key exchange (reqwest
+  doesn't expose the negotiated group).
 - **Web platform tests:** what else Mech's realms fail of WPT, and why, is in
   `wpt/expectations/mech.json` (see `wpt/README.md`).
 - **Resource hints:** `prefetch`, `preload` and `preconnect` are ignored,
