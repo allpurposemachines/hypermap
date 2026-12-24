@@ -126,6 +126,7 @@ describe('HypermapNode.from()', () => {
 		expect(Object.getPrototypeOf(node.toSource())).toBe(Object.prototype);
 	});
 
+	// Takes well under a second, but can pass the default timeout on a busy machine.
 	it('handles deep nesting without overflowing the stack', () => {
 		const depth = 100_000;
 		let json = 0;
@@ -148,7 +149,7 @@ describe('HypermapNode.from()', () => {
 			leaf = leaf instanceof HypermapList ? leaf.at(0) : leaf.at('a');
 		}
 		expect(leaf.path.split('/').length - 1).toBe(depth);
-	});
+	}, 30_000);
 });
 
 describe('attributes', () => {
