@@ -24,5 +24,9 @@
 		"wasm": { "priority": "P0", "paths": ["wasm/jsapi"] },
 		"websockets": { "priority": "P1", "paths": ["websockets"] },
 		"eventsource": { "priority": "P1", "paths": ["eventsource"] }
+	},
+	"skip": {
+		"fetch/api/basic/response-null-body.any.js": "WPT's server sends a body with 204 and 205 responses, which HTTP forbids, and the stray bytes sometimes break the next request on the connection",
+		"performance-timeline/webtiming-resolution.any.js": "Passes only if two reads of the clock happen to be 5 microseconds apart, so the result depends on how busy the machine is"
 	}
 }

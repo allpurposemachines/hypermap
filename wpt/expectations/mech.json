@@ -5990,9 +5990,6 @@
     "supportedEntryTypes exists and returns entries in alphabetical order",
     "supportedEntryTypes caches result"
   ],
-  "performance-timeline/webtiming-resolution.any.js": [
-    "Verifies the resolution of performance.now() is at least 5 microseconds."
-  ],
   "streams/idlharness.any.js": [
     "idl_test setup"
   ],

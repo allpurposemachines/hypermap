@@ -15,7 +15,8 @@ wpt/run.sh mech --update       # accept the results as the new expectations
 
 The first run checks out WPT at the pinned commit in `fetch.sh` into
 `checkout/`, which takes several minutes. It needs `uv`, which installs the
-Python that WPT's server runs on. Mech's whole run takes under a minute.
+Python that WPT's server runs on. Mech's whole run takes one to four
+minutes, depending on the machine.
 
 ## How it works
 
@@ -35,7 +36,7 @@ Python that WPT's server runs on. Mech's whole run takes under a minute.
   and it adds a `location` with the test's URL, which WPT's helpers read
   variants from; realms have no `location` of their own.
 - **The runners** open each test's resource in a fresh page:
-  - **Mech:** `mech/realm_v8/examples/wpt.rs`, eight at a time. It also lets
+  - **Mech:** `mech/realm_v8/examples/wpt.rs`, one file per core, up to eight. It also lets
     realms reach WPT's WebSocket ports (`V8RealmHost::also_reaching`),
     since WPT serves WebSockets on origins of their own.
   - **Polyfill:** `run-polyfill.mjs`, through Playwright, from a page on
@@ -47,6 +48,8 @@ Python that WPT's server runs on. Mech's whole run takes under a minute.
   doesn't run at all, or to the names of its failing tests; a passing file
   isn't listed. A run fails on any difference, including new passes, so the
   expectations only move forward: rerun with `--update` and commit them.
+- **Skipped tests** are under `skip` in `tests.json`, each with its reason.
+  It's only for tests whose results vary from run to run, not for failures.
 
 ## Reading failures
 
