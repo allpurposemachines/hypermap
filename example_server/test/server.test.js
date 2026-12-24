@@ -143,6 +143,15 @@ describe('todos', () => {
 		expect((await json(await get(list))).todos).toEqual([]);
 	});
 
+	it('keeps the form its own control, whatever the client sends', async () => {
+		const list = await newList();
+		await send(list, 'POST', { title: 'Learn HyperMap' });
+		const item = (await json(await get(list))).todos[0]['#'].href;
+		const response = await send(item, 'PATCH', { '#': { href: 'https://other.example/' }, title: '', extra: 1 });
+		expect(response.status).toBe(422);
+		expect((await json(response)).update).toEqual({ '#': { href: item, method: 'PATCH' }, title: '', completed: false });
+	});
+
 	it('limits how many todos a list holds', async () => {
 		const list = await newList();
 		for (let i = 0; i < 100; i += 1) {

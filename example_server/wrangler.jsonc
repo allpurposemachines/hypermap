@@ -3,6 +3,13 @@
 	"name": "hypermap-examples",
 	"main": "src/index.js",
 	"compatibility_date": "2026-11-01",
+	// The account that hosts hypermap.dev, so a deploy with another account's
+	// credentials fails instead of publishing there.
+	"account_id": "5f3b1a53d8de6bdfaca7a7fca0c884c1",
+	"routes": [{ "pattern": "examples.hypermap.dev", "custom_domain": true }],
+	"workers_dev": false,
+	"preview_urls": false,
+	"observability": { "enabled": true },
 	// Scripts are static files, but every request goes through the worker
 	// first, so they get the same CORS headers as resources.
 	"assets": {
@@ -13,5 +20,9 @@
 	"durable_objects": {
 		"bindings": [{ "name": "TODO_LISTS", "class_name": "TodoList" }]
 	},
+	// Lists are deleted after 30 days without a change.
+	"vars": { "LIST_LIFETIME_SECONDS": 2592000 },
+	// How many lists one address can create, per Cloudflare location.
+	"ratelimits": [{ "name": "NEW_LISTS", "namespace_id": "4001", "simple": { "limit": 20, "period": 60 } }],
 	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["TodoList"] }]
 }
