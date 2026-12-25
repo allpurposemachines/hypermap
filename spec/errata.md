@@ -17,6 +17,14 @@ says otherwise, it applies to both.
   URL, but every engine reveals its origin through `location.ancestorOrigins`
   (see the polyfill's README). The page's requests to the service carry it
   anyway, in their `Origin` header.
+- **Bare connections (polyfill):** no policy a page can set covers
+  `<link rel="preconnect">` or `dns-prefetch`, so a script can make a browser
+  look up or connect to a host of its choosing, and so put a little data in
+  its name. No request is made. WebKit does this in the polyfill's realms;
+  Chromium and Firefox haven't been seen to. Mech's realms have no such API.
+- **Isolation in older browsers (polyfill):** a realm's WebRTC interfaces are
+  removed, but where a browser has no Trusted Types, a script can get them
+  back from a frame of its own, and contact any server with them.
 - **Post-quantum WebCrypto (polyfill):** realms have the browser's own
   `crypto.subtle`. Chromium has ML-KEM and ML-DSA (WPT passes them in the
   polyfill's realms); Firefox and WebKit haven't been checked yet, and where

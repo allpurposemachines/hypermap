@@ -65,8 +65,10 @@ pub fn serve() -> (String, Arc<Mutex<Vec<Seen>>>) {
 	serve_script("")
 }
 
-/// Like serve(), and also serves `script` at `/scripts/script.js`.
-pub fn serve_script(script: &'static str) -> (String, Arc<Mutex<Vec<Seen>>>) {
+/// Like serve(), and also serves `script` at `/scripts/script.js`, and an
+/// empty module at any other path under `/scripts/`.
+pub fn serve_script(script: impl Into<String>) -> (String, Arc<Mutex<Vec<Seen>>>) {
+	let script = script.into();
 	let listener = TcpListener::bind("127.0.0.1:0").unwrap();
 	let origin = format!("http://{}", listener.local_addr().unwrap());
 	let seen = Arc::new(Mutex::new(vec![]));
@@ -105,7 +107,8 @@ pub fn serve_script(script: &'static str) -> (String, Arc<Mutex<Vec<Seen>>>) {
 			}
 			let response = if path == "/events" {
 				"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: hello\n\n".to_string()
-			} else if path == "/scripts/script.js" {
+			} else if path.starts_with("/scripts/") {
+				let script = if path == "/scripts/script.js" { script.as_str() } else { "export {};" };
 				format!("HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{script}", script.len())
 			} else if let Some(to) = path.strip_prefix("/redirect?to=") {
 				let to = url::form_urlencoded::parse(format!("to={to}").as_bytes()).next().map(|(_, to)| to.into_owned()).unwrap_or_default();

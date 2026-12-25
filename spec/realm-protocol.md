@@ -22,8 +22,8 @@ that declares it. A host creates a realm with:
 - **an opaque origin:** no cookies, storage or credentials of the client's;
 - **a network allowlist:** the origins of the resource and of the script.
   Requests elsewhere fail as network errors (a `TypeError` from `fetch()`).
-  Requests carry no credentials, `Origin: null` and no `Referer`. Module
-  imports are not limited;
+  Requests carry no credentials, `Origin: null` and no `Referer`. The
+  allowlist covers module imports too once the realm is locked (see below);
 - **the script's URL as its base URL,** so relative URLs resolve as in a
   worker;
 - **no `location`, history or navigation,** and nothing that reveals the
@@ -36,13 +36,24 @@ that declares it. A host creates a realm with:
 
 The host then evaluates the bundle, `realmSource`, which is the source of one
 expression that evaluates to a frozen `{ connect }`. It calls
-`connect(port, { importModule })` once. `importModule(url)` returns a promise
-for the module namespace of the script at `url`; `connect` installs the
-Hypermap interface as globals and serves the user agent on `port`.
+`connect(port, { importModule, lock })` once. `connect` installs the Hypermap
+interface as globals and serves the user agent on `port`.
+
+- `importModule(url)` returns a promise for the module namespace of the module
+  at `url`, as `import(url)` does. It must accept `data:` URLs, and fetch and
+  link a whole module graph before evaluating any of it.
+- `lock()` keeps the realm to its network allowlist from then on, for module
+  imports as well. It returns once that's in force. The bundle calls it when
+  the script's static imports have been fetched and before any of the
+  script's code runs, by importing the script after a module that calls it.
+  A test host that runs only scripts it trusts can leave it out.
 
 The browser's bootstrap, in `polyfill/src/sandbox/frame.js`, waits for a
 `hypermap:connect` message from its parent carrying a `MessagePort`, and passes
-`(url) => import(url)` as `importModule`.
+`(url) => import(url)` as `importModule`. Its `lock` adds a second Content
+Security Policy to the realm's document, and removes what no policy covers.
+The realm's frame is inside another, which it can't reach, whose own policy
+stops the realm from navigating.
 
 ## Messages
 

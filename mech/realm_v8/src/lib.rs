@@ -6,7 +6,7 @@
 mod loader;
 mod reach;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -24,6 +24,13 @@ const BOOTSTRAP: &str = include_str!("bootstrap.js");
 
 struct Inbox(Rc<tokio::sync::Mutex<mpsc::UnboundedReceiver<Value>>>);
 struct Outbox(mpsc::UnboundedSender<Value>);
+/// Whether the realm is kept to its own origins (see loader.rs).
+struct Locked(Rc<Cell<bool>>);
+
+#[op2(fast)]
+fn op_realm_lock(state: &mut OpState) {
+	state.borrow::<Locked>().0.set(true);
+}
 
 #[op2(fast)]
 fn op_realm_post(state: &mut OpState, #[string] message: &str) {
@@ -48,7 +55,7 @@ deno_core::extension!(deno_net, lazy_loaded_js = [dir "src/deno_net", "02_tls.js
 deno_core::extension!(
 	mech_realm,
 	deps = [deno_webidl, deno_web, deno_net, deno_fetch, deno_crypto, deno_websocket],
-	ops = [op_realm_post, op_realm_receive],
+	ops = [op_realm_post, op_realm_receive, op_realm_lock],
 	esm_entry_point = "ext:mech_realm/globals.js",
 	esm = [dir "src", "globals.js"],
 );
@@ -157,7 +164,8 @@ impl Default for V8RealmHost {
 
 impl RealmHost for V8RealmHost {
 	fn create(&self, script: &Url, origins: &[String], space: AddressSpace) -> Result<RealmChannel, Error> {
-		let hosts = allowed_hosts(&[origins, &self.also_reachable].concat());
+		let origins = [origins, &self.also_reachable].concat();
+		let hosts = allowed_hosts(&origins);
 		let space = if self.local_networks { AddressSpace::Loopback } else { space };
 		let network = (hosts, space.unreachable());
 		let (to_realm, inbox) = mpsc::unbounded_channel();
@@ -166,12 +174,13 @@ impl RealmHost for V8RealmHost {
 		let (done, finished) = oneshot::channel();
 		let stopper = Arc::new(Mutex::new(Stopper::default()));
 		let thread_stopper = stopper.clone();
-		let loader = loader::Loader::new(self.loaders[space as usize].clone(), space, outbox.clone());
+		let http = self.loaders[space as usize].clone();
 		let base = script.to_string();
 		std::thread::Builder::new()
 			.name(format!("realm {script}"))
 			.spawn(move || {
 				let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+				let loader = loader::Loader::new(http, space, &origins, outbox.clone());
 				runtime.block_on(run(loader, base, network, inbox, outbox, shutdown_signal, thread_stopper));
 				let _ = done.send(());
 			})
@@ -201,6 +210,7 @@ async fn run(
 	let failed = |outbox: &mpsc::UnboundedSender<Value>, error: String| {
 		let _ = outbox.send(serde_json::json!({ "type": "loaded", "error": { "name": "Error", "message": format!("The script's realm couldn't start: {error}") } }));
 	};
+	let locked = Locked(loader.locked());
 	let runtime = JsRuntime::try_new(RuntimeOptions {
 		module_loader: Some(Rc::new(loader)),
 		extensions: vec![
@@ -228,6 +238,7 @@ async fn run(
 		let mut state = state.borrow_mut();
 		state.put(Inbox(Rc::new(tokio::sync::Mutex::new(inbox))));
 		state.put(Outbox(outbox));
+		state.put(locked);
 		state.put(network(hosts, unreachable));
 	}
 	{

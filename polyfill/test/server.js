@@ -2,7 +2,15 @@
 // origin (127.0.0.1, while test pages are on localhost). Tests define
 // resources with PUT /_define/<id>, fetch them from /r/<id>, and read back
 // what requests the service received from /_requests/<id>.
+//
+// For the isolation tests, there's also a third origin, which records what
+// reaches it as /leak/<token>/<route>; /_leaks/<token> reads that back. And
+// PUT /_listen/<token> opens a TCP and a UDP port that record any contact at
+// all, as the routes "tcp" and "udp".
+import { createSocket } from 'node:dgram';
 import { createServer } from 'node:http';
+import { createServer as createTCPServer } from 'node:net';
+import { networkInterfaces } from 'node:os';
 
 const resources = new Map();
 const requests = new Map();
@@ -26,6 +34,39 @@ const send = (response, status, headers, body = '') => {
 	response.end(body);
 };
 
+const leaks = new Map();
+const leaked = (token, route) => {
+	if (!leaks.has(token)) {
+		leaks.set(token, new Set());
+	}
+	leaks.get(token).add(route);
+};
+
+const listeners = [];
+const listen = async (token) => {
+	const tcp = createTCPServer((socket) => {
+		leaked(token, 'tcp');
+		socket.on('error', () => {});
+		socket.destroy();
+	});
+	await new Promise((resolve) => tcp.listen(0, resolve));
+	const udp = createSocket('udp4');
+	udp.on('message', () => leaked(token, 'udp'));
+	await new Promise((resolve) => udp.bind(0, resolve));
+	listeners.push(tcp, udp);
+	// Browsers' WebRTC doesn't use the loopback interface.
+	const address = Object.values(networkInterfaces()).flat().find(({ family, internal }) => family === 'IPv4' && !internal)?.address ?? '127.0.0.1';
+	return { tcp: `127.0.0.1:${tcp.address().port}`, udp: `${address}:${udp.address().port}` };
+};
+
+const thirdOrigin = (request, response) => {
+	const [, kind, token, route] = new URL(request.url, 'http://third').pathname.split('/');
+	if (kind === 'leak') {
+		leaked(token, route);
+	}
+	send(response, 200, { ...cors, 'Cache-Control': 'no-store', 'Content-Type': route?.endsWith('.js') ? 'text/javascript' : 'text/html' }, '');
+};
+
 const handle = async (request, response) => {
 	const url = new URL(request.url, 'http://service');
 	const body = await readBody(request);
@@ -39,6 +80,12 @@ const handle = async (request, response) => {
 		resources.set(id, JSON.parse(body));
 		requests.set(id, []);
 		return send(response, 204, cors);
+	}
+	if (kind === '_leaks') {
+		return send(response, 200, { ...cors, 'Content-Type': 'application/json' }, JSON.stringify([...(leaks.get(id) ?? [])].sort()));
+	}
+	if (kind === '_listen' && request.method === 'PUT') {
+		return send(response, 200, { ...cors, 'Content-Type': 'application/json' }, JSON.stringify(await listen(id)));
 	}
 	if (kind === '_requests') {
 		return send(response, 200, { ...cors, 'Content-Type': 'application/json' }, JSON.stringify(requests.get(id) ?? []));
@@ -85,5 +132,13 @@ export default async function setup({ provide }) {
 	});
 	await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 	provide('serviceURL', `http://127.0.0.1:${server.address().port}`);
-	return () => new Promise((resolve) => server.close(resolve));
+	const third = createServer(thirdOrigin);
+	await new Promise((resolve) => third.listen(0, '127.0.0.1', resolve));
+	provide('thirdURL', `http://127.0.0.1:${third.address().port}`);
+	return async () => {
+		for (const listener of listeners) {
+			listener.close();
+		}
+		await Promise.all([server, third].map((s) => new Promise((resolve) => s.close(resolve))));
+	};
 }

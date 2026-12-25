@@ -2,6 +2,7 @@
 import { inject } from 'vitest';
 
 const base = inject('serviceURL');
+export const thirdOrigin = inject('thirdURL');
 
 let counter = 0;
 
@@ -23,3 +24,18 @@ export const requests = async (url) => {
 };
 
 export const serviceOrigin = new URL(base).origin;
+
+// Somewhere scripts shouldn't be able to reach: at(route) is a URL on a third
+// origin, tcp and udp are addresses nothing should contact, and leaks() is
+// every route that was reached.
+export const outside = async () => {
+	const token = Math.random().toString(36).slice(2);
+	const { tcp, udp } = await (await fetch(`${base}/_listen/${token}`, { method: 'PUT' })).json();
+	return {
+		at: (route) => `${thirdOrigin}/leak/${token}/${route}`,
+		prefix: `${thirdOrigin}/leak/${token}/`,
+		tcp,
+		udp,
+		leaks: async () => (await fetch(`${base}/_leaks/${token}`)).json(),
+	};
+};

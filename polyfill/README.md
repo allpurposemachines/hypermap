@@ -46,7 +46,8 @@ In short:
 
   Each script URL gets its own opaque-origin sandboxed iframe, and each
   instance works on a replica of its subtree, kept in sync with the page's
-  tree.
+  tree. The sandbox lets a script send data only to the resource's origin and
+  its own, however it tries (see `test/isolation.browser.test.js`).
 
 It has no runtime dependencies.
 
@@ -66,6 +67,8 @@ themselves differ:
 | **Script sandboxes in their own process** | Yes | No: sandboxes share the page's process | No: no site isolation yet |
 | **`document.cookie` in a sandbox** | Throws `SecurityError` | Throws `SecurityError` | Returns `""` |
 | **Prompt before a public page reaches local or private addresses** | Yes (142+) | Yes (153+) | No |
+| **Connections with no request, from `<link rel="preconnect">` in a sandbox** | Not seen | Not seen | Made to any host |
+| **WebRTC kept from sandboxes** | Yes | 148+ | 26+ |
 | **Sandbox documents** | `about:srcdoc` | `data:` URLs | `data:` URLs |
 | **`location.ancestorOrigins` in a sandbox** | The page's origin, and its ancestors' | The same | The same |
 
@@ -80,6 +83,13 @@ What the differences mean:
   this to Firefox, and is planned (see [#36](https://github.com/allpurposemachines/hypermap/issues/36)).
 - **Cookies.** Sandboxes have none in any engine. WebKit just reports an empty
   string rather than throwing.
+- **Connections.** No Content Security Policy covers a connection that makes
+  no request, so in WebKit a script can still make the browser look up and
+  connect to a host it names. That reveals the name, but sends nothing more.
+- **WebRTC.** It isn't covered by a policy either, so it's removed from
+  sandboxes. Keeping scripts from getting it back, through a frame of their
+  own, takes Trusted Types. In earlier versions, a hostile script could use it
+  to contact other servers.
 - **Sandbox documents.** Sandboxes are `data:` URLs, which share nothing
   with the page. Chromium doesn't treat a `data:` document as a secure
   context, which would leave scripts without `crypto.subtle`, so there they're
