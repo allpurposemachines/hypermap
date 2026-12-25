@@ -1374,12 +1374,66 @@ to its opaque origin and are lost with it.
 
 <h3 id="script-lifecycle">Script Lifecycle</h3>
 
-When a resource is committed to a frame, the user agent starts an instance
-for every (node, script URL) pair declared in its tree. After that, it keeps
-instances in step with the tree: when nodes that declare scripts are added,
-it starts their instances; when they are removed, or their `scripts`
-attribute changes, it stops the instances that no longer apply. When the
-resource is replaced or the frame closed, it stops them all.
+When a resource is committed to a frame, the user agent makes an instance
+for every (node, script URL) pair declared in its tree, and starts them in
+the order below. After that, it keeps instances in step with the tree:
+
+* When nodes that declare scripts are added, it starts instances of them.
+* When a node's `scripts` attribute changes, it starts instances of the
+    scripts that are new there and stops those of scripts that have gone. The
+    node's other instances keep running.
+* When nodes are removed, it stops their instances. Replacing a node stops
+    its scripts and starts the new node's, even if they are the same.
+* When a node is moved, in one step, its instances keep running.
+* When the resource is replaced or the frame closed, it stops them all.
+
+<h4 id="start-order">Start Order</h4>
+
+Scripts load in parallel, as soon as they're declared, and start from the
+root down. To start an instance, the user agent calls its `start` function
+with a replica of the subtree as it is at that moment. It MUST NOT do that
+until every instance on the <a>ancestors</a> of its node has been
+<dfn lt="called|call">called</dfn>, meaning that:
+
+* its `start` function has returned, whether or not a promise it returned has
+    settled, and the changes it made before then are in the user agent's tree;
+    or
+* its script failed to load, or it was stopped; or
+* 5 seconds have passed since nothing held it up: since every instance on its
+    own node's ancestors had been called.
+
+What counts are the ancestors a node has now: an instance that hasn't started
+when its node moves waits for the scripts above its new place. Instances on
+one node, and in separate branches, don't wait for each other. When several
+instances of one script can start at once, they start in tree order: depth
+first, a node before its children and children in their parent's order.
+
+<div class="example" id="example-start-order">
+<pre highlight="json">
+{
+  "#": { "scripts": ["/js/portfolio.js"] },
+  "stocks": [
+    { "#": { "scripts": ["/js/price-stream.js"] }, "symbol": "AAPL" },
+    { "#": { "scripts": ["/js/price-stream.js"] }, "symbol": "GOOG" }
+  ]
+}
+</pre>
+
+If `portfolio.js` sorts the stocks, removes one or adds another before its
+`start` function returns or first awaits something, then the price streams
+start with the list as it left it.
+</div>
+
+<div class="note">
+So an outer script can set up the scripts inside it, as a parent does its
+children, whichever of them the network delivers first. It holds them up only
+until it has been called: waiting for its promise would deadlock a script that
+waits for something inside it. The time limit keeps one slow script from
+holding up everything below it. Its script still starts when it arrives, and
+finds the scripts below already running.
+</div>
+
+<h4 id="stopping">Stopping</h4>
 
 To stop an instance, the user agent aborts its signal, stops syncing its
 replica, and makes its {{Hypermap}}'s {{Hypermap/input()}} and
@@ -1499,7 +1553,7 @@ A {{HypermapFrame}} fires these events:
 : `navigate`
 :: A new resource was committed: {{HypermapFrame/hypermap}} has changed.
 : `load`
-:: The current resource's scripts have all started, or failed to.
+:: The current resource's scripts have all been <a>called</a>.
 : `error`
 :: A script failed to load, threw, or added a script it
     <a href="#scripts-adding-scripts">may not</a>. An {{ErrorEvent}} where

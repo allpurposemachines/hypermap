@@ -31,6 +31,20 @@ describe('scripts in sandboxes', () => {
 		frame.close();
 	});
 
+	it('start from the root down, with what those above set up, even if the outer one is slower to load', async () => {
+		const outer = await scriptURL(`await new Promise((resolve) => setTimeout(resolve, 300));
+		export const start = (hypermap) => {
+			hypermap.root.at('widget').set('setup', 'done');
+		};`);
+		const inner = await scriptURL(`export const start = (hypermap) => {
+			hypermap.root.set('seen', hypermap.root.at('setup')?.value ?? 'nothing');
+		};`);
+		const frame = await openWith({ '#': { scripts: [outer] }, widget: { '#': { scripts: [inner] } } });
+		await until(() => frame.hypermap.node('/widget/seen'));
+		expect(frame.hypermap.node('/widget/seen').value).toBe('done');
+		frame.close();
+	});
+
 	it('are isolated from the embedding page and have an opaque origin', async () => {
 		const script = await scriptURL(`export const start = (hypermap) => {
 			const check = (fn) => { try { return String(fn()); } catch (error) { return error.name; } };

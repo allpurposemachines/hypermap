@@ -74,6 +74,21 @@ fn starts_a_script_with_a_hypermap_scoped_to_its_node() {
 }
 
 #[test]
+fn starts_scripts_from_the_root_down_with_what_those_above_set_up() {
+	local(async {
+		let outer = module(
+			"await new Promise((resolve) => setTimeout(resolve, 300));
+			export const start = (h) => { h.root.at('widget').set('setup', 'done'); };",
+		);
+		let inner = module("export const start = (h) => { h.root.set('seen', h.root.at('setup')?.value ?? 'nothing'); };");
+		let Setup { page, .. } = setup(json!({ "#": { "scripts": [outer] }, "widget": { "#": { "scripts": [inner] } } }), PageOptions::default());
+		page.start_scripts().await;
+		until(|| page.source("/widget/seen").is_some()).await;
+		assert_eq!(page.source("/widget/seen").unwrap(), "done");
+	});
+}
+
+#[test]
 fn runs_one_realm_per_script_url_with_an_instance_per_node() {
 	local(async {
 		let a = module("let count = 0; export const start = (h) => { globalThis.shared = 'a'; h.root.set('n', ++count); };");

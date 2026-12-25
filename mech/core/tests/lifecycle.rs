@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 use mech_core::Error;
 use mech_core::network::AddressSpace;
@@ -89,6 +90,7 @@ impl Resource {
 			"called" => self.send_from(target, json!({ "type": "started" })),
 			"ops" => self.send_from(target, json!({ "type": "ops", "ops": action[2] })),
 			"client" => self.page.edit(&action[1]).unwrap(),
+			"wait" => tokio::time::advance(Duration::from_millis(action[1].as_u64().unwrap())).await,
 			other => panic!("unknown step {other}"),
 		}
 		settle().await;

@@ -38,16 +38,16 @@ const scriptURLs = (scripts, base) => {
 
 const declaredScripts = (node, base) => scriptURLs(node.getAttribute('scripts'), base);
 
+// A node and everything under it, in tree order.
 const descendants = (root) => {
 	const nodes = [];
 	const stack = [root];
 	while (stack.length > 0) {
 		const node = stack.pop();
 		nodes.push(node);
-		if (node instanceof HypermapMap) {
-			stack.push(...node.values());
-		} else if (node instanceof HypermapList) {
-			stack.push(...node);
+		const children = node instanceof HypermapMap || node instanceof HypermapList ? [...node.values()] : [];
+		while (children.length > 0) {
+			stack.push(children.pop());
 		}
 	}
 	return nodes;
@@ -59,6 +59,7 @@ export class ScriptHost {
 	#onError;
 	#eventTimeout;
 	#activationTimeout;
+	#startTimeout;
 	#realms = new Map();
 	#instances = new Map();
 	#byNode = new Map();
@@ -74,26 +75,38 @@ export class ScriptHost {
 	#removed = null;
 	// Scripts that scripts declared but weren't allowed to: node -> URLs.
 	#refused = new WeakMap();
+	// Instances to look at again, which may now be able to start.
+	#queue = [];
 
 	#services;
 
 	// services provides locks, broadcast channels and storage; pages sharing
 	// one share them, by scope.
-	constructor(hypermap, { createRealm, services = new ScriptServices(), onError = () => {}, eventTimeout = 5000, activationTimeout = 5000 }) {
+	constructor(hypermap, {
+		createRealm,
+		services = new ScriptServices(),
+		onError = () => {},
+		eventTimeout = 5000,
+		activationTimeout = 5000,
+		startTimeout = 5000,
+	}) {
 		this.#services = services;
 		this.#hypermap = hypermap;
 		this.#createRealm = createRealm;
 		this.#onError = onError;
 		this.#eventTimeout = eventTimeout;
 		this.#activationTimeout = activationTimeout;
+		this.#startTimeout = startTimeout;
 		setHooks(hypermap, { relay: (node, kind, value, activation) => this.#relay(node, kind, value, activation) });
 		this.#untap = addTap(hypermap.root, (init) => this.#changed(init));
 	}
 
-	// Starts the scripts in the tree; resolves once they have all started or
-	// failed.
-	start() {
-		return this.#startIn(this.#hypermap.root);
+	// Starts the scripts in the tree; resolves once they have all been
+	// called, or failed, or taken too long.
+	async start() {
+		const instances = this.#startIn(this.#hypermap.root);
+		this.#advanceQueued();
+		await Promise.all(instances.map((instance) => instance.called));
 	}
 
 	destroy() {
@@ -114,28 +127,64 @@ export class ScriptHost {
 		this.#realms.clear();
 	}
 
+	// Makes an instance of every script declared in a subtree that has none,
+	// and queues it, with any there whose place in the tree may have changed.
 	#startIn(root) {
-		const starts = [];
+		const created = [];
 		for (const node of descendants(root)) {
+			for (const instance of this.#byNode.get(node)?.values() ?? []) {
+				this.#queue.push(instance);
+				for (const waiting of instance.waiting) {
+					this.#queue.push(waiting);
+				}
+			}
 			for (const url of declaredScripts(node, this.#hypermap.url)) {
 				if (!this.#byNode.get(node)?.has(url) && !this.#refused.get(node)?.has(url)) {
-					starts.push(this.#startInstance(node, url));
+					created.push(this.#createInstance(node, url));
 				}
 			}
 		}
-		return Promise.allSettled(starts).then(() => {});
+		for (const instance of created) {
+			this.#queue.push(instance);
+		}
+		return created;
 	}
 
-	async #startInstance(node, url) {
-		const instance = { id: this.#nextId++, node, url, upstream: null, realm: null, stopped: false, activation: null };
+	// An instance is started once its script has loaded and the scripts on
+	// the nodes above its own have been called, so that they can set up what
+	// it starts with. Until then it holds up the instances below it, which
+	// wait for the nearest that does.
+	#createInstance(node, url) {
+		const instance = {
+			id: this.#nextId++,
+			node,
+			url,
+			realm: null,
+			// Its end of the replica, once it's started.
+			upstream: null,
+			stopped: false,
+			activation: null,
+			holding: true,
+			waitingFor: null,
+			waiting: new Set(),
+			timer: null,
+		};
+		instance.called = new Promise((resolve) => {
+			instance.release = resolve;
+		});
 		this.#instances.set(instance.id, instance);
 		if (!this.#byNode.has(node)) {
 			this.#byNode.set(node, new Map());
 		}
 		this.#byNode.get(node).set(url, instance);
+		this.#loadInstance(instance);
+		return instance;
+	}
+
+	async #loadInstance(instance) {
 		try {
-			const ready = this.#realm(url);
-			const realm = this.#realms.get(url);
+			const ready = this.#realm(instance.url);
+			const realm = this.#realms.get(instance.url);
 			realm.starting++;
 			try {
 				await ready;
@@ -149,15 +198,71 @@ export class ScriptHost {
 			}
 			instance.realm = realm;
 			realm.instances.add(instance);
-			instance.upstream = new Upstream(node, (items) => realm.port.postMessage({ type: 'sync', id: instance.id, items }));
-			const started = new Promise((resolve) => {
-				instance.started = resolve;
-			});
-			realm.port.postMessage({ type: 'start', id: instance.id, snapshot: instance.upstream.snapshot, url: this.#hypermap.url });
-			await started;
+			this.#queue.push(instance);
 		} catch (error) {
-			this.#onError(error);
 			this.#stop(instance);
+			this.#onError(error);
+		}
+		this.#advanceQueued();
+	}
+
+	// Looks at the queued instances. If the tree has changes that haven't
+	// been reconciled, that comes first, and calls this.
+	#advanceQueued() {
+		while (!this.#changes && !this.#destroyed && this.#queue.length > 0) {
+			for (const instance of this.#queue.splice(0)) {
+				this.#advance(instance);
+			}
+		}
+	}
+
+	// Starts an instance if it can be, or finds what it's waiting for.
+	#advance(instance) {
+		if (instance.stopped || instance.upstream) {
+			return;
+		}
+		instance.waitingFor?.waiting.delete(instance);
+		instance.waitingFor = this.#holding(instance.node);
+		if (instance.waitingFor) {
+			instance.waitingFor.waiting.add(instance);
+			return;
+		}
+		if (instance.holding) {
+			instance.timer ??= setTimeout(() => {
+				this.#release(instance);
+				this.#advanceQueued();
+			}, this.#startTimeout);
+		}
+		const { realm } = instance;
+		if (realm) {
+			instance.upstream = new Upstream(instance.node, (items) => realm.port.postMessage({ type: 'sync', id: instance.id, items }));
+			realm.port.postMessage({ type: 'start', id: instance.id, snapshot: instance.upstream.snapshot, url: this.#hypermap.url });
+		}
+	}
+
+	// The nearest instance above a node that hasn't been called.
+	#holding(node) {
+		for (let above = node.parentNode; above; above = above.parentNode) {
+			for (const instance of this.#byNode.get(above)?.values() ?? []) {
+				if (instance.holding) {
+					return instance;
+				}
+			}
+		}
+		return null;
+	}
+
+	// Lets the instances below this one go ahead: it has been called or
+	// stopped, or has taken too long.
+	#release(instance) {
+		if (!instance.holding) {
+			return;
+		}
+		instance.holding = false;
+		clearTimeout(instance.timer);
+		instance.release();
+		for (const waiting of instance.waiting) {
+			this.#queue.push(waiting);
 		}
 	}
 
@@ -206,7 +311,7 @@ export class ScriptHost {
 			return;
 		}
 		const candidate = this.#instances.get(message.id);
-		const instance = candidate?.realm === realm ? candidate : null;
+		const instance = candidate?.realm === realm && candidate.upstream ? candidate : null;
 		switch (message.type) {
 			case 'loaded':
 				if (message.error) {
@@ -216,13 +321,17 @@ export class ScriptHost {
 				}
 				return;
 			case 'started':
-				return instance?.started?.();
+				if (instance) {
+					this.#release(instance);
+					this.#advanceQueued();
+				}
+				return;
 			case 'stopped':
 				return this.#retire(realm, message.id);
 			case 'error':
 				return this.#onError(errorFrom(message.error, realm.url));
 			case 'ops':
-				if (Array.isArray(message.ops) && instance?.upstream) {
+				if (Array.isArray(message.ops) && instance) {
 					this.#actor = instance;
 					try {
 						instance.upstream.receive(message.ops);
@@ -295,7 +404,7 @@ export class ScriptHost {
 		const tokens = [];
 		for (let current = node; current; current = current.parentNode) {
 			for (const instance of this.#byNode.get(current)?.values() ?? []) {
-				if (instance.upstream && !instance.stopped) {
+				if (instance.upstream) {
 					if (activation) {
 						instance.activation = { until: Date.now() + this.#activationTimeout };
 					}
@@ -338,14 +447,17 @@ export class ScriptHost {
 		if (forNode?.size === 0) {
 			this.#byNode.delete(instance.node);
 		}
-		instance.started?.();
-		instance.upstream?.close();
-		const realm = instance.realm;
-		if (realm) {
-			realm.instances.delete(instance);
+		instance.waitingFor?.waiting.delete(instance);
+		this.#release(instance);
+		const { realm, upstream } = instance;
+		realm?.instances.delete(instance);
+		if (upstream) {
+			upstream.close();
 			realm.stopping.add(instance.id);
 			realm.port.postMessage({ type: 'stop', id: instance.id });
 			setTimeout(() => this.#retire(realm, instance.id), stopGrace);
+		} else if (realm) {
+			this.#retire(realm, null);
 		}
 	}
 
@@ -453,6 +565,7 @@ export class ScriptHost {
 				this.#startIn(node);
 			}
 		}
+		this.#advanceQueued();
 		// Last, since whoever hears of an error may close the frame.
 		for (const error of errors) {
 			this.#onError(error);
