@@ -26,7 +26,7 @@ use crate::pointer;
 use crate::realm::{RealmHandle, RealmHost};
 use crate::resource::{Capabilities, Resource};
 use crate::services::{ServiceClient, Services, scope_of};
-use crate::sync::{apply_op, ops_for};
+use crate::sync::{apply_op, ops_for, resolve};
 use crate::tree::{ChangeKind, Key, Kind, NodeId, Tree};
 
 pub type Activate = Box<dyn Fn(Rc<Page>, NodeId) -> Pin<Box<dyn Future<Output = Result<()>>>>>;
@@ -102,6 +102,8 @@ struct State {
 	events: HashMap<u64, PendingEvent>,
 	next_id: u64,
 	reconcile: Reconcile,
+	/// Scripts that scripts declared but weren't allowed to.
+	refused: HashMap<NodeId, HashSet<Url>>,
 }
 
 pub struct Page {
@@ -125,6 +127,15 @@ fn not_found(path: &str) -> Error {
 
 fn inactive() -> Error {
 	Error::invalid_state("This Hypermap has been replaced by navigation")
+}
+
+/// Whether a script may add another: only from origins it can reach, the
+/// resource's and its own. Otherwise it could send data to any other, in the
+/// script's URL, and through a script that can reach more than it can. An
+/// opaque origin (a data: URL's) equals no other.
+fn may_add(resource: &Url, script: &Url, added: &Url) -> bool {
+	let origin = added.origin();
+	origin == resource.origin() || origin == script.origin()
 }
 
 fn declared_scripts(tree: &Tree, node: NodeId, base: &Url) -> Vec<Url> {
@@ -163,6 +174,7 @@ impl Page {
 				events: HashMap::new(),
 				next_id: 0,
 				reconcile: Reconcile::default(),
+				refused: HashMap::new(),
 			}),
 			activate: RefCell::new(None),
 			on_error: RefCell::new(None),
@@ -192,6 +204,12 @@ impl Page {
 		self.address_space.set(space);
 	}
 
+	/// Refuses the scripts another page does, whose tree this one's is a copy
+	/// of.
+	pub(crate) fn refuse_as(&self, other: &Page) {
+		self.state.borrow_mut().refused = other.state.borrow().refused.clone();
+	}
+
 	pub(crate) fn host(&self) -> Rc<dyn RealmHost> {
 		self.host.clone()
 	}
@@ -202,20 +220,44 @@ impl Page {
 
 	/// Sets an attribute as the client.
 	pub fn set_attribute(&self, node: NodeId, name: &str, value: Value) -> Result<()> {
-		if self.is_discarded() {
-			return Err(inactive());
-		}
-		self.state.borrow_mut().tree.set_attribute(node, name, value)?;
-		self.after_change(None);
-		Ok(())
+		self.edit_attribute(node, name, |tree| tree.set_attribute(node, name, value))
 	}
 
 	/// Removes an attribute as the client.
 	pub fn remove_attribute(&self, node: NodeId, name: &str) -> Result<()> {
+		self.edit_attribute(node, name, |tree| {
+			tree.remove_attribute(node, name);
+			Ok(())
+		})
+	}
+
+	fn edit_attribute(&self, node: NodeId, name: &str, edit: impl FnOnce(&mut Tree) -> Result<()>) -> Result<()> {
 		if self.is_discarded() {
 			return Err(inactive());
 		}
-		self.state.borrow_mut().tree.remove_attribute(node, name);
+		{
+			let mut state = self.state.borrow_mut();
+			let before = if name == "scripts" { declared_scripts(&state.tree, node, &self.url) } else { vec![] };
+			edit(&mut state.tree)?;
+			if name == "scripts" {
+				state.limit(&self.url, None, node, &before);
+			}
+		}
+		self.after_change(None);
+		Ok(())
+	}
+
+	/// Changes the tree as the client, by an operation of the realm
+	/// protocol's, with paths from the root.
+	pub fn edit(&self, op: &Value) -> Result<()> {
+		if self.is_discarded() {
+			return Err(inactive());
+		}
+		{
+			let mut state = self.state.borrow_mut();
+			let root = state.tree.root();
+			state.apply(&self.url, None, root, op)?;
+		}
 		self.after_change(None);
 		Ok(())
 	}
@@ -394,6 +436,7 @@ impl Page {
 				.into_iter()
 				.flat_map(|node| declared_scripts(&state.tree, node, &self.url).into_iter().map(move |url| (node, url)))
 				.filter(|(node, url)| !state.by_node.get(node).is_some_and(|urls| urls.contains_key(url)))
+				.filter(|(node, url)| !state.refused.get(node).is_some_and(|urls| urls.contains(url)))
 				.collect()
 		};
 		wanted.into_iter().map(|(node, url)| self.start_instance(node, url)).collect()
@@ -596,8 +639,8 @@ impl Page {
 				let mut state = self.state.borrow_mut();
 				let state = &mut *state;
 				let Some(instance) = state.instances.get(&id) else { return };
-				let node = instance.node;
-				state.tree.is_attached(node) && apply_op(&mut state.tree, node, op).is_ok()
+				let (node, script) = (instance.node, instance.url.clone());
+				state.tree.is_attached(node) && state.apply(&self.url, Some(&script), node, op).is_ok()
 			};
 			self.forward_changes(Some(id));
 			if let Some(instance) = self.state.borrow_mut().instances.get_mut(&id) {
@@ -658,7 +701,9 @@ impl Page {
 	fn reconcile(&self) {
 		let (gone, check) = {
 			let mut state = self.state.borrow_mut();
+			let state = &mut *state;
 			let check = std::mem::take(&mut state.reconcile);
+			state.refused.retain(|node, _| state.tree.is_attached(*node));
 			let gone: Vec<u64> = state
 				.instances
 				.iter()
@@ -687,6 +732,9 @@ impl Page {
 			if self.with_tree(|tree| tree.is_attached(node)) {
 				drop(self.starts_in(node));
 			}
+		}
+		for error in check.errors {
+			self.report(error);
 		}
 	}
 
@@ -897,9 +945,67 @@ impl Page {
 struct Reconcile {
 	added: Vec<NodeId>,
 	scripts: Vec<NodeId>,
+	/// Scripts refused, to report.
+	errors: Vec<Error>,
 }
 
 impl State {
+	/// Applies an operation for a script, or for the client if it's None, and
+	/// decides which of the scripts it adds may run.
+	fn apply(&mut self, resource: &Url, script: Option<&Url>, root: NodeId, op: &Value) -> Result<()> {
+		// The node whose scripts it changes, with what they were.
+		let changed = (op["t"] == "attr" && op["name"] == "scripts").then(|| resolve(&self.tree, root, &op["p"]).ok()).flatten();
+		let before = changed.map(|node| declared_scripts(&self.tree, node, resource)).unwrap_or_default();
+		let mark = self.tree.change_mark();
+		apply_op(&mut self.tree, root, op)?;
+		if let Some(node) = changed {
+			self.limit(resource, script, node, &before);
+		}
+		// Operations add only new nodes, except when they move one, which
+		// brings its scripts with it.
+		if script.is_some() && op["t"] != "move" {
+			let added: Vec<NodeId> = self
+				.tree
+				.changes_since(mark)
+				.iter()
+				.filter_map(|change| match change.kind {
+					ChangeKind::Added { node, .. } => Some(node),
+					_ => None,
+				})
+				.collect();
+			for node in added.into_iter().flat_map(|node| self.tree.descendants(node)).collect::<Vec<_>>() {
+				self.limit(resource, script, node, &[]);
+			}
+		}
+		Ok(())
+	}
+
+	/// Records which of a node's scripts are refused, after a script (or the
+	/// client, if None) changed them. before is what it declared already,
+	/// which stays as it was.
+	fn limit(&mut self, resource: &Url, script: Option<&Url>, node: NodeId, before: &[Url]) {
+		let was = self.refused.remove(&node).unwrap_or_default();
+		if script.is_none() && was.is_empty() {
+			return;
+		}
+		let mut refused = HashSet::new();
+		for url in declared_scripts(&self.tree, node, resource) {
+			if before.contains(&url) {
+				if was.contains(&url) {
+					refused.insert(url);
+				}
+			} else if let Some(script) = script
+				&& !may_add(resource, script, &url)
+			{
+				self.reconcile.errors.push(Error::not_allowed(format!("{script}: A script can't add {url}, from an origin it can't reach")));
+				refused.insert(url);
+			}
+		}
+		if !refused.is_empty() {
+			self.refused.insert(node, refused);
+		}
+	}
+
 	fn pending_reconcile(&mut self, changes: &[crate::tree::Change]) {
 		for change in changes {
 			match &change.kind {

@@ -7,7 +7,7 @@ import { addTap } from './observer.js';
 import { parsePointer } from './pointer.js';
 import { HypermapList, HypermapMap } from './nodes.js';
 import { describeError } from './sandbox/runtime.js';
-import { ScriptServices, scopeOf } from './services.js';
+import { originOf, ScriptServices, scopeOf } from './services.js';
 import { Upstream } from './sync.js';
 
 // How long a sandbox gets to run its scripts' abort handlers before it's
@@ -20,8 +20,8 @@ const errorFrom = ({ name, message }, url) => {
 	return error;
 };
 
-const declaredScripts = (node, base) => {
-	const scripts = node.getAttribute('scripts');
+// The URLs in a scripts attribute.
+const scriptURLs = (scripts, base) => {
 	if (!Array.isArray(scripts)) {
 		return [];
 	}
@@ -35,6 +35,8 @@ const declaredScripts = (node, base) => {
 	}
 	return [...new Set(urls)];
 };
+
+const declaredScripts = (node, base) => scriptURLs(node.getAttribute('scripts'), base);
 
 const descendants = (root) => {
 	const nodes = [];
@@ -66,6 +68,12 @@ export class ScriptHost {
 	#untap;
 	#changes = null;
 	#destroyed = false;
+	// The instance whose operations are being applied, and the last node they
+	// removed.
+	#actor = null;
+	#removed = null;
+	// Scripts that scripts declared but weren't allowed to: node -> URLs.
+	#refused = new WeakMap();
 
 	#services;
 
@@ -110,7 +118,7 @@ export class ScriptHost {
 		const starts = [];
 		for (const node of descendants(root)) {
 			for (const url of declaredScripts(node, this.#hypermap.url)) {
-				if (!this.#byNode.get(node)?.has(url)) {
+				if (!this.#byNode.get(node)?.has(url) && !this.#refused.get(node)?.has(url)) {
 					starts.push(this.#startInstance(node, url));
 				}
 			}
@@ -214,8 +222,14 @@ export class ScriptHost {
 			case 'error':
 				return this.#onError(errorFrom(message.error, realm.url));
 			case 'ops':
-				if (Array.isArray(message.ops)) {
-					instance?.upstream?.receive(message.ops);
+				if (Array.isArray(message.ops) && instance?.upstream) {
+					this.#actor = instance;
+					try {
+						instance.upstream.receive(message.ops);
+					} finally {
+						this.#actor = null;
+						this.#removed = null;
+					}
 				}
 				return;
 			case 'act':
@@ -350,27 +364,69 @@ export class ScriptHost {
 		realm.destroy?.();
 	}
 
-	// Batches changes to the tree and reconciles scripts in a microtask.
+	// Batches changes to the tree and reconciles scripts in a microtask. What
+	// a script may add is decided now, while it's known which script it is.
 	#changed(init) {
-		if (init.type === 'children' && init.addedNodes?.length) {
-			this.#queueChange((changes) => changes.added.push(...init.addedNodes));
-		} else if (init.type === 'children') {
-			this.#queueChange(() => {});
+		if (init.type === 'children') {
+			const [added] = init.addedNodes ?? [];
+			// A script's operations add only new nodes, except when they move one,
+			// which brings its scripts with it.
+			if (added && this.#actor && added !== this.#removed) {
+				for (const node of descendants(added)) {
+					this.#limit(node, []);
+				}
+			}
+			this.#removed = init.removedNodes?.[0] ?? null;
+			this.#queueChange((changes) => added && changes.added.push(added));
 		} else if (init.type === 'attributes' && init.attributeName === 'scripts') {
+			this.#limit(init.target, scriptURLs(init.oldValue, this.#hypermap.url));
 			this.#queueChange((changes) => changes.scripts.push(init.target));
 		}
 	}
 
+	// A script may add scripts only from origins it can reach. Otherwise it
+	// could send data to any other, in the script's URL, and through a script
+	// that can reach more than it can. before is what the node declared
+	// already, which stays as it was.
+	#limit(node, before) {
+		const refusedBefore = this.#refused.get(node);
+		if (!this.#actor && !refusedBefore) {
+			return;
+		}
+		const refused = new Set();
+		for (const url of declaredScripts(node, this.#hypermap.url)) {
+			if (before.includes(url)) {
+				if (refusedBefore?.has(url)) {
+					refused.add(url);
+				}
+			} else if (this.#actor && !this.#reaches(this.#actor, url)) {
+				refused.add(url);
+				const error = new DOMException(`${this.#actor.url}: A script can't add ${url}, from an origin it can't reach`, 'NotAllowedError');
+				this.#queueChange((changes) => changes.errors.push(error));
+			}
+		}
+		if (refused.size > 0) {
+			this.#refused.set(node, refused);
+		} else {
+			this.#refused.delete(node);
+		}
+	}
+
+	#reaches(instance, url) {
+		const origin = originOf(url);
+		return origin !== null && [this.#hypermap.url, instance.url].some((from) => originOf(from) === origin);
+	}
+
 	#queueChange(update) {
 		if (!this.#changes) {
-			this.#changes = { added: [], scripts: [] };
+			this.#changes = { added: [], scripts: [], errors: [] };
 			queueMicrotask(() => this.#reconcile());
 		}
 		update(this.#changes);
 	}
 
 	#reconcile() {
-		const { added, scripts } = this.#changes;
+		const { added, scripts, errors } = this.#changes;
 		this.#changes = null;
 		if (this.#destroyed) {
 			return;
@@ -396,6 +452,10 @@ export class ScriptHost {
 			if (this.#hypermap.node(node)) {
 				this.#startIn(node);
 			}
+		}
+		// Last, since whoever hears of an error may close the frame.
+		for (const error of errors) {
+			this.#onError(error);
 		}
 	}
 }

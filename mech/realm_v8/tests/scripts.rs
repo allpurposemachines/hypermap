@@ -12,6 +12,8 @@ use mech_realm_v8::V8RealmHost;
 use serde_json::{Value, json};
 use url::Url;
 
+mod common;
+
 const BASE: &str = "https://service.example/resource";
 
 fn module(source: &str) -> String {
@@ -26,7 +28,11 @@ struct Setup {
 }
 
 fn setup(json: Value, options: PageOptions) -> Setup {
-	let url = Url::parse(BASE).unwrap();
+	setup_at(BASE, json, options)
+}
+
+fn setup_at(url: &str, json: Value, options: PageOptions) -> Setup {
+	let url = Url::parse(url).unwrap();
 	let resource = parse_resource(&json.to_string(), &url).unwrap();
 	let activated = Rc::new(RefCell::new(vec![]));
 	let errors = Rc::new(RefCell::new(vec![]));
@@ -118,12 +124,18 @@ fn syncs_a_scripts_writes_and_the_clients_input_both_ways() {
 #[test]
 fn starts_scripts_on_nodes_added_later_and_stops_them_when_removed() {
 	local(async {
-		let child = module("export const start = (h, { signal }) => { h.root.set('started', true); };");
-		let adder = module(&format!(r#"export const start = (h) => {{
-			h.root.at('go').addEventListener('use', () => h.root.set('child', {{ '#': {{ scripts: ['{child}'] }} }}));
+		// Served, since a script may only add scripts from an origin, and a
+		// data: URL has none. It adds itself.
+		let (origin, _) = common::serve_script(r#"export const start = (h) => {
+			if (!h.root.has('go')) {
+				h.root.set('started', true);
+				return;
+			}
+			h.root.at('go').addEventListener('use', () => h.root.set('child', { '#': { scripts: [import.meta.url] } }));
 			h.root.at('stop').addEventListener('use', () => h.root.delete('child'));
-		}};"#));
-		let Setup { page, .. } = setup(json!({ "#": { "scripts": [adder] }, "go": { "#": { "control": true } }, "stop": { "#": { "control": true } } }), PageOptions::default());
+		};"#);
+		let resource = json!({ "#": { "scripts": ["/scripts/script.js"] }, "go": { "#": { "control": true } }, "stop": { "#": { "control": true } } });
+		let Setup { page, .. } = setup_at(&format!("{origin}/resource"), resource, PageOptions::default());
 		page.start_scripts().await;
 		page.use_control("/go", None).await.unwrap();
 		until(|| page.source("/child/started").is_some()).await;

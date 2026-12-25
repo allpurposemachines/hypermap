@@ -1,0 +1,138 @@
+{
+	"description": "What the user agent does with the scripts of a resource at `url`, seen from their realms. Each step does one thing, then lists everything that follows from it. See conformance/README.md for the steps.",
+	"url": "https://service.example/resource",
+	"cases": [
+		{
+			"name": "a script can add scripts from the resource's origin and its own",
+			"source": { "a": { "#": { "scripts": ["https://cdn.example/a.js"] } } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://cdn.example/a.js"] },
+				{ "do": ["load", "https://cdn.example/a.js"], "started": [["https://cdn.example/a.js", { "#": { "scripts": ["https://cdn.example/a.js"] } }]] },
+				{ "do": ["called", "https://cdn.example/a.js"] },
+				{
+					"do": ["ops", "https://cdn.example/a.js", [{ "t": "set", "p": [], "k": "b", "n": [0, { "scripts": ["/b.js", "https://cdn.example/c.js"] }, []] }]],
+					"loading": ["https://service.example/b.js", "https://cdn.example/c.js"]
+				}
+			]
+		},
+		{
+			"name": "a script can't add a script from another origin: it isn't fetched, and the change stays",
+			"source": { "a": { "#": { "scripts": ["https://cdn.example/a.js"] } } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://cdn.example/a.js"] },
+				{ "do": ["load", "https://cdn.example/a.js"], "started": [["https://cdn.example/a.js", { "#": { "scripts": ["https://cdn.example/a.js"] } }]] },
+				{ "do": ["called", "https://cdn.example/a.js"] },
+				{
+					"do": ["ops", "https://cdn.example/a.js", [{ "t": "set", "p": [], "k": "b", "n": [0, { "scripts": ["https://other.example/x.js?data=1"] }, []] }]],
+					"errors": ["NotAllowedError"],
+					"source": { "a": { "#": { "scripts": ["https://cdn.example/a.js"] }, "b": { "#": { "scripts": ["https://other.example/x.js?data=1"] } } } }
+				}
+			]
+		},
+		{
+			"name": "a script can't add scripts by another scheme or port of an origin it can reach, or by a data: URL",
+			"source": { "#": { "scripts": ["/a.js"] } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/a.js"] },
+				{ "do": ["load", "https://service.example/a.js"], "started": [["https://service.example/a.js", { "#": { "scripts": ["/a.js"] } }]] },
+				{ "do": ["called", "https://service.example/a.js"] },
+				{
+					"do": ["ops", "https://service.example/a.js", [{ "t": "set", "p": [], "k": "b", "n": [0, { "scripts": ["http://service.example/x.js", "https://service.example:8443/x.js", "data:text/javascript,import%20%22https://other.example/%22"] }, []] }]],
+					"errors": ["NotAllowedError", "NotAllowedError", "NotAllowedError"]
+				}
+			]
+		},
+		{
+			"name": "refused scripts are found anywhere in an added branch, and don't stop the others",
+			"source": { "#": { "scripts": ["/a.js"] } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/a.js"] },
+				{ "do": ["load", "https://service.example/a.js"], "started": [["https://service.example/a.js", { "#": { "scripts": ["/a.js"] } }]] },
+				{ "do": ["called", "https://service.example/a.js"] },
+				{
+					"do": ["ops", "https://service.example/a.js", [{ "t": "set", "p": [], "k": "list", "n": [1, null, [
+						[0, null, [["x", [2, { "scripts": ["https://other.example/x.js", "/y.js"] }, 1]]]],
+						[0, { "scripts": ["https://other.example/x.js"] }, []]
+					]] }]],
+					"loading": ["https://service.example/y.js"],
+					"errors": ["NotAllowedError", "NotAllowedError"]
+				}
+			]
+		},
+		{
+			"name": "a script that changes a node's scripts keeps those already there, and adds only what it can reach",
+			"source": { "#": { "scripts": ["/a.js"] }, "b": { "#": { "scripts": ["https://other.example/x.js"] } } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/a.js", "https://other.example/x.js"] },
+				{
+					"do": ["load", "https://service.example/a.js"],
+					"started": [["https://service.example/a.js", { "#": { "scripts": ["/a.js"] }, "b": { "#": { "scripts": ["https://other.example/x.js"] } } }]]
+				},
+				{ "do": ["called", "https://service.example/a.js"] },
+				{ "do": ["load", "https://other.example/x.js"], "started": [["https://other.example/x.js", { "#": { "scripts": ["https://other.example/x.js"] } }]] },
+				{ "do": ["called", "https://other.example/x.js"] },
+				{
+					"do": ["ops", "https://service.example/a.js", [{ "t": "attr", "p": ["b"], "name": "scripts", "v": ["https://other.example/x.js", "https://other.example/y.js", "/z.js"] }]],
+					"loading": ["https://service.example/z.js"],
+					"errors": ["NotAllowedError"]
+				},
+				{ "do": ["ops", "https://service.example/a.js", [{ "t": "attr", "p": ["b"], "name": "scripts", "remove": true }]], "stopped": ["https://other.example/x.js"] },
+				{ "do": ["ops", "https://service.example/a.js", [{ "t": "attr", "p": ["b"], "name": "scripts", "v": ["https://other.example/x.js"] }]], "errors": ["NotAllowedError"] }
+			]
+		},
+		{
+			"name": "a script that moves a node leaves its scripts running, whatever their origin",
+			"source": { "#": { "scripts": ["/a.js"] }, "b": { "#": { "scripts": ["https://other.example/x.js"] } } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/a.js", "https://other.example/x.js"] },
+				{
+					"do": ["load", "https://service.example/a.js"],
+					"started": [["https://service.example/a.js", { "#": { "scripts": ["/a.js"] }, "b": { "#": { "scripts": ["https://other.example/x.js"] } } }]]
+				},
+				{ "do": ["called", "https://service.example/a.js"] },
+				{ "do": ["load", "https://other.example/x.js"], "started": [["https://other.example/x.js", { "#": { "scripts": ["https://other.example/x.js"] } }]] },
+				{ "do": ["called", "https://other.example/x.js"] },
+				{ "do": ["ops", "https://service.example/a.js", [{ "t": "move", "from": { "p": [], "k": "b" }, "to": { "p": [], "k": "c" }, "mode": "set" }]] }
+			]
+		},
+		{
+			"name": "a copy of a branch is new, so its scripts from other origins are refused",
+			"source": { "#": { "scripts": ["/a.js"] }, "b": { "#": { "scripts": ["https://other.example/x.js"] } } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/a.js", "https://other.example/x.js"] },
+				{
+					"do": ["load", "https://service.example/a.js"],
+					"started": [["https://service.example/a.js", { "#": { "scripts": ["/a.js"] }, "b": { "#": { "scripts": ["https://other.example/x.js"] } } }]]
+				},
+				{ "do": ["called", "https://service.example/a.js"] },
+				{ "do": ["load", "https://other.example/x.js"], "started": [["https://other.example/x.js", { "#": { "scripts": ["https://other.example/x.js"] } }]] },
+				{ "do": ["called", "https://other.example/x.js"] },
+				{
+					"do": ["ops", "https://service.example/a.js", [{ "t": "set", "p": [], "k": "c", "n": [0, { "scripts": ["https://other.example/x.js"] }, []] }]],
+					"errors": ["NotAllowedError"]
+				}
+			]
+		},
+		{
+			"name": "a client can add scripts from anywhere, but doesn't allow a refused one by changing what's around it",
+			"source": { "#": { "scripts": ["/a.js"] } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/a.js"] },
+				{ "do": ["load", "https://service.example/a.js"], "started": [["https://service.example/a.js", { "#": { "scripts": ["/a.js"] } }]] },
+				{ "do": ["called", "https://service.example/a.js"] },
+				{ "do": ["ops", "https://service.example/a.js", [{ "t": "set", "p": [], "k": "b", "n": [0, { "scripts": ["https://other.example/x.js"] }, []] }]], "errors": ["NotAllowedError"] },
+				{ "do": ["client", { "t": "move", "from": { "p": [], "k": "b" }, "to": { "p": [], "k": "c" }, "mode": "set" }] },
+				{
+					"do": ["client", { "t": "attr", "p": ["c"], "name": "scripts", "v": ["https://other.example/x.js", "https://other.example/y.js"] }],
+					"loading": ["https://other.example/y.js"]
+				},
+				{ "do": ["client", { "t": "attr", "p": ["c"], "name": "scripts", "v": ["https://other.example/y.js"] }] },
+				{
+					"do": ["client", { "t": "attr", "p": ["c"], "name": "scripts", "v": ["https://other.example/x.js", "https://other.example/y.js"] }],
+					"loading": ["https://other.example/x.js"]
+				},
+				{ "do": ["client", { "t": "set", "p": [], "k": "d", "n": [0, { "scripts": ["https://elsewhere.example/z.js"] }, []] }], "loading": ["https://elsewhere.example/z.js"] }
+			]
+		}
+	]
+}

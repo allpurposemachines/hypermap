@@ -535,6 +535,10 @@ impl Tree {
 		self.changes.len()
 	}
 
+	pub fn changes_since(&self, mark: usize) -> &[Change] {
+		&self.changes[mark..]
+	}
+
 	pub fn truncate_changes(&mut self, mark: usize) {
 		self.changes.truncate(mark);
 	}

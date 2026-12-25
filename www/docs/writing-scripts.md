@@ -169,6 +169,10 @@ Scripts run in a sandbox:
 - Static imports can come from anywhere. A dynamic `import()` is limited like
   any other request, so import what you need from a CDN at the top of the
   module.
+- A script can add nodes that declare other scripts, from the resource's
+  origin or its own. Scripts from anywhere else have to be declared by the
+  resource itself; adding one reports a `NotAllowedError` to the client, and
+  it doesn't run.
 - `storage`, `navigator.locks` and `BroadcastChannel` are shared by scripts
   from the same origin, on resources from the same origin. A script you load
   from elsewhere can't see what your own scripts store.
