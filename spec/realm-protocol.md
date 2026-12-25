@@ -190,6 +190,9 @@ send anything. A user agent:
 - validates every operation, node encoding, path and value, and applies an
   operation only within the instance's subtree;
 - resolves action paths only within the instance's subtree;
+- starts a script that an instance's operations add only if its origin is the
+  resource's or the instance's script's (see "Scripts Adding Scripts" in the
+  spec, and `conformance/lifecycle.json`);
 - gives a script's `use` of a control with an `href` only with use
   activation (see the spec), rejecting it with `NotAllowedError` otherwise;
 - presents a capability only when the control's `href` and `method` are those

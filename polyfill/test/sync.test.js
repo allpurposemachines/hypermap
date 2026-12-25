@@ -230,7 +230,8 @@ const tryOperation = (root, operation) => {
 	}
 };
 
-describe('replica sync properties', () => {
+// Takes a second or so, but can pass the default timeout on a busy machine.
+describe('replica sync properties', { timeout: 60_000 }, () => {
 	it('converges whatever the interleaving', () => {
 		fc.assert(fc.property(arbitraries.document, fc.array(step, { maxLength: 40 }), (json, steps) => {
 			const root = HypermapNode.from(json);

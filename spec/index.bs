@@ -1187,6 +1187,8 @@ from anything holding authority:
     code, the user agent fetches its whole module graph, which can come from
     any origin. From then on, module imports are limited to the script's
     <a>reach</a> too, including any made while its modules are evaluated.
+* A script can't widen its reach by adding other scripts (see
+    [[#scripts-adding-scripts]]).
 * Neither connections nor module imports reach an address on a more private
     network than the resource came from (see [[#private-networks]]).
 * Capabilities and keys never enter a realm (see [[#capabilities]]).
@@ -1220,6 +1222,33 @@ When ShadowRealm is available, it can serve instead, inside such a frame. A
 native user agent uses a separate JavaScript context or isolate per script,
 and applies the same rule in its module loader.
 </div>
+
+<h4 id="scripts-adding-scripts">Scripts Adding Scripts</h4>
+
+Scripts can declare scripts too, by adding nodes with a `scripts` attribute
+to their subtree or changing the attribute of nodes in it. A script may add
+only scripts whose origin is in its own <a>reach</a>: the resource's origin
+or its own. An opaque origin, such as a `data:` URL's, is in no script's
+reach.
+
+When a script's change adds any other, the user agent makes the change, but
+doesn't fetch or run the refused script, and reports a "{{NotAllowedError}}"
+{{DOMException}} (see {{HypermapFrame}}'s `error` event). A script is added
+when it's declared by a new node, or by a node that didn't declare it before
+the change. So scripts that a node already declares are left as they are, and
+moving a node keeps its scripts, but a copy of a node is new.
+
+A refused script stays refused for as long as its node declares it, including
+when the client moves the node or changes the rest of its `scripts`. Clients
+themselves can add scripts from any origin.
+
+<div class="note">
+Otherwise a script could send what it has read to any origin, in the URL of a
+script from there, and that script could then connect to it. The resource is
+different: its service chose its scripts before any of them saw any data.
+</div>
+
+<h4 id="realms">Realms</h4>
 
 A realm exposes the <a>Hypermap interface</a>, such as {{HypermapMap}} and
 {{HypermapMutationObserver}}, as globals, but not the
@@ -1472,7 +1501,9 @@ A {{HypermapFrame}} fires these events:
 : `load`
 :: The current resource's scripts have all started, or failed to.
 : `error`
-:: A script failed to load or threw. An {{ErrorEvent}} where available.
+:: A script failed to load, threw, or added a script it
+    <a href="#scripts-adding-scripts">may not</a>. An {{ErrorEvent}} where
+    available.
 : `close`
 :: The frame was closed.
 

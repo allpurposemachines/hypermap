@@ -317,6 +317,7 @@ impl Page {
 		let resource = self.with_tree(|tree| Resource { tree: tree.clone(), capabilities: self.capabilities() });
 		let page = Page::new(resource, self.url().clone(), self.host(), self.options());
 		page.set_address_space(self.address_space());
+		page.refuse_as(self);
 		page
 	}
 }

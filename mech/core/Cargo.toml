@@ -13,4 +13,4 @@ url.workspace = true
 tokio = { version = "1", features = ["sync", "rt", "time"] }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["sync", "rt", "time", "macros"] }
+tokio = { version = "1", features = ["sync", "rt", "time", "macros", "test-util"] }
