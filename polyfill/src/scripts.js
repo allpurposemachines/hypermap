@@ -5,7 +5,8 @@
 import { setHooks, useForScript } from './hypermap.js';
 import { addTap } from './observer.js';
 import { parsePointer } from './pointer.js';
-import { HypermapList, HypermapMap } from './nodes.js';
+import { setReady } from './nodes.js';
+import { awaitScripts, descendants } from './ready.js';
 import { describeError } from './sandbox/runtime.js';
 import { originOf, ScriptServices, scopeOf } from './services.js';
 import { Upstream } from './sync.js';
@@ -38,20 +39,6 @@ const scriptURLs = (scripts, base) => {
 
 const declaredScripts = (node, base) => scriptURLs(node.getAttribute('scripts'), base);
 
-// A node and everything under it, in tree order.
-const descendants = (root) => {
-	const nodes = [];
-	const stack = [root];
-	while (stack.length > 0) {
-		const node = stack.pop();
-		nodes.push(node);
-		const children = node instanceof HypermapMap || node instanceof HypermapList ? [...node.values()] : [];
-		while (children.length > 0) {
-			stack.push(children.pop());
-		}
-	}
-	return nodes;
-};
 
 export class ScriptHost {
 	#hypermap;
@@ -60,6 +47,7 @@ export class ScriptHost {
 	#eventTimeout;
 	#activationTimeout;
 	#startTimeout;
+	#loadTimeout;
 	#realms = new Map();
 	#instances = new Map();
 	#byNode = new Map();
@@ -69,14 +57,20 @@ export class ScriptHost {
 	#untap;
 	#changes = null;
 	#destroyed = false;
-	// The instance whose operations are being applied, and the last node they
-	// removed.
+	// The instance whose operations are being applied, and the node that the
+	// last change removed, which is being moved if the next adds it.
 	#actor = null;
 	#removed = null;
 	// Scripts that scripts declared but weren't allowed to: node -> URLs.
 	#refused = new WeakMap();
 	// Instances to look at again, which may now be able to start.
 	#queue = [];
+	// What each node that isn't ready is waiting for: how many of its own
+	// instances, and how many of its children, which are waiting within it.
+	#waits = new WeakMap();
+	// Those whose counts have gone down, and may be ready.
+	#checks = new Set();
+	#loaded = () => {};
 
 	#services;
 
@@ -89,6 +83,7 @@ export class ScriptHost {
 		eventTimeout = 5000,
 		activationTimeout = 5000,
 		startTimeout = 5000,
+		loadTimeout = 10_000,
 	}) {
 		this.#services = services;
 		this.#hypermap = hypermap;
@@ -97,16 +92,26 @@ export class ScriptHost {
 		this.#eventTimeout = eventTimeout;
 		this.#activationTimeout = activationTimeout;
 		this.#startTimeout = startTimeout;
+		this.#loadTimeout = loadTimeout;
 		setHooks(hypermap, { relay: (node, kind, value, activation) => this.#relay(node, kind, value, activation) });
 		this.#untap = addTap(hypermap.root, (init) => this.#changed(init));
+		this.#awaitBranch(hypermap.root);
 	}
 
-	// Starts the scripts in the tree; resolves once they have all been
-	// called, or failed, or taken too long.
+	// Starts the scripts in the tree; resolves once its root is ready, or
+	// that has taken too long.
 	async start() {
-		const instances = this.#startIn(this.#hypermap.root);
-		this.#advanceQueued();
-		await Promise.all(instances.map((instance) => instance.called));
+		const loaded = new Promise((resolve) => {
+			this.#loaded = resolve;
+		});
+		const timer = setTimeout(this.#loaded, this.#loadTimeout);
+		if (this.#hypermap.root.ready) {
+			this.#loaded();
+		}
+		this.#startIn(this.#hypermap.root);
+		this.#proceed();
+		await loaded;
+		clearTimeout(timer);
 	}
 
 	destroy() {
@@ -125,6 +130,7 @@ export class ScriptHost {
 			this.#stop(instance);
 		}
 		this.#realms.clear();
+		this.#loaded();
 	}
 
 	// Makes an instance of every script declared in a subtree that has none,
@@ -147,7 +153,6 @@ export class ScriptHost {
 		for (const instance of created) {
 			this.#queue.push(instance);
 		}
-		return created;
 	}
 
 	// An instance is started once its script has loaded and the scripts on
@@ -168,10 +173,11 @@ export class ScriptHost {
 			waitingFor: null,
 			waiting: new Set(),
 			timer: null,
+			settled: false,
+			// Its node's entry in #waits, if that waits for it.
+			wait: null,
 		};
-		instance.called = new Promise((resolve) => {
-			instance.release = resolve;
-		});
+		this.#waitFor(instance);
 		this.#instances.set(instance.id, instance);
 		if (!this.#byNode.has(node)) {
 			this.#byNode.set(node, new Map());
@@ -203,17 +209,121 @@ export class ScriptHost {
 			this.#stop(instance);
 			this.#onError(error);
 		}
-		this.#advanceQueued();
+		this.#proceed();
 	}
 
-	// Looks at the queued instances. If the tree has changes that haven't
-	// been reconciled, that comes first, and calls this.
-	#advanceQueued() {
+	// Starts what can now start, and says what is now ready. If the tree has
+	// changes that haven't been reconciled, that comes first, and calls this.
+	#proceed() {
 		while (!this.#changes && !this.#destroyed && this.#queue.length > 0) {
 			for (const instance of this.#queue.splice(0)) {
 				this.#advance(instance);
 			}
 		}
+		while (!this.#changes && !this.#destroyed && this.#checks.size > 0) {
+			const [wait] = this.#checks;
+			this.#checks.delete(wait);
+			if (this.#hypermap.node(wait.node)) {
+				this.#check(wait);
+			}
+		}
+	}
+
+	// A branch is new to the tree.
+	#awaitBranch(root) {
+		for (const node of descendants(root)) {
+			this.#waits.delete(node);
+		}
+		for (const node of awaitScripts(root)) {
+			const wait = { node, instances: 0, children: 0, within: null };
+			this.#waits.set(node, wait);
+			this.#checks.add(wait);
+			for (const instance of this.#byNode.get(node)?.values() ?? []) {
+				if (!instance.settled) {
+					this.#waitFor(instance);
+				}
+			}
+			this.#waitWithin(node);
+		}
+	}
+
+	#waitFor(instance) {
+		instance.wait = this.#waits.get(instance.node) ?? null;
+		if (instance.wait) {
+			instance.wait.instances++;
+		}
+	}
+
+	// A node that isn't ready was added to its parent, which waits for it
+	// unless it's ready already: what's ready stays ready.
+	#waitWithin(node) {
+		const wait = this.#waits.get(node);
+		const above = this.#waits.get(node.parentNode);
+		if (wait && above) {
+			wait.within = above;
+			above.children++;
+		}
+	}
+
+	#stopWaitingWithin(node) {
+		const wait = this.#waits.get(node);
+		if (wait?.within) {
+			wait.within.children--;
+			this.#checks.add(wait.within);
+			wait.within = null;
+		}
+	}
+
+	#settle(instance) {
+		instance.settled = true;
+		if (instance.wait) {
+			instance.wait.instances--;
+			this.#checks.add(instance.wait);
+			instance.wait = null;
+		}
+	}
+
+	// If a node has nothing left to wait for, it's ready, and so may those
+	// above it be. Scripts and the client hear of it, children first.
+	#check(first) {
+		const ready = [];
+		let wait = first;
+		while (wait && wait.instances === 0 && wait.children === 0 && this.#waits.get(wait.node) === wait) {
+			this.#waits.delete(wait.node);
+			setReady(wait.node, true);
+			ready.push(wait.node);
+			wait = wait.within;
+			if (wait) {
+				wait.children--;
+			}
+		}
+		for (const node of ready) {
+			for (const [instance, path] of this.#instancesAbove(node)) {
+				instance.upstream.ready(path);
+			}
+		}
+		if (ready.at(-1) === this.#hypermap.root) {
+			this.#loaded();
+		}
+		for (const node of ready) {
+			node.dispatchEvent(new Event('ready'));
+		}
+	}
+
+	// The running instances whose subtree holds a node, with its path in each,
+	// nearest first.
+	#instancesAbove(node) {
+		const found = [];
+		const tokens = [];
+		for (let current = node; current; current = current.parentNode) {
+			for (const instance of this.#byNode.get(current)?.values() ?? []) {
+				if (instance.upstream) {
+					found.push([instance, tokens.toReversed()]);
+				}
+			}
+			tokens.push(current.key);
+		}
+		return found;
 	}
 
 	// Starts an instance if it can be, or finds what it's waiting for.
@@ -230,13 +340,14 @@ export class ScriptHost {
 		if (instance.holding) {
 			instance.timer ??= setTimeout(() => {
 				this.#release(instance);
-				this.#advanceQueued();
+				this.#proceed();
 			}, this.#startTimeout);
 		}
 		const { realm } = instance;
 		if (realm) {
 			instance.upstream = new Upstream(instance.node, (items) => realm.port.postMessage({ type: 'sync', id: instance.id, items }));
-			realm.port.postMessage({ type: 'start', id: instance.id, snapshot: instance.upstream.snapshot, url: this.#hypermap.url });
+			const { snapshot, unready } = instance.upstream;
+			realm.port.postMessage({ type: 'start', id: instance.id, snapshot, unready, url: this.#hypermap.url });
 		}
 	}
 
@@ -260,7 +371,6 @@ export class ScriptHost {
 		}
 		instance.holding = false;
 		clearTimeout(instance.timer);
-		instance.release();
 		for (const waiting of instance.waiting) {
 			this.#queue.push(waiting);
 		}
@@ -323,7 +433,14 @@ export class ScriptHost {
 			case 'started':
 				if (instance) {
 					this.#release(instance);
-					this.#advanceQueued();
+					this.#proceed();
+				}
+				return;
+			case 'settled':
+				if (instance) {
+					this.#release(instance);
+					this.#settle(instance);
+					this.#proceed();
 				}
 				return;
 			case 'stopped':
@@ -400,18 +517,11 @@ export class ScriptHost {
 	// resolves to whether any of them canceled it. A client's use gives them
 	// activation.
 	async #relay(node, kind, value, activation = false) {
-		const targets = [];
-		const tokens = [];
-		for (let current = node; current; current = current.parentNode) {
-			for (const instance of this.#byNode.get(current)?.values() ?? []) {
-				if (instance.upstream) {
-					if (activation) {
-						instance.activation = { until: Date.now() + this.#activationTimeout };
-					}
-					targets.push([instance, tokens.toReversed()]);
-				}
+		const targets = this.#instancesAbove(node);
+		if (activation) {
+			for (const [instance] of targets) {
+				instance.activation = { until: Date.now() + this.#activationTimeout };
 			}
-			tokens.push(current.key);
 		}
 		const results = await Promise.all(targets.map(([instance, path]) => this.#sendEvent(instance, path, kind, value)));
 		return results.some(Boolean);
@@ -449,6 +559,7 @@ export class ScriptHost {
 		}
 		instance.waitingFor?.waiting.delete(instance);
 		this.#release(instance);
+		this.#settle(instance);
 		const { realm, upstream } = instance;
 		realm?.instances.delete(instance);
 		if (upstream) {
@@ -481,14 +592,22 @@ export class ScriptHost {
 	#changed(init) {
 		if (init.type === 'children') {
 			const [added] = init.addedNodes ?? [];
-			// A script's operations add only new nodes, except when they move one,
-			// which brings its scripts with it.
-			if (added && this.#actor && added !== this.#removed) {
-				for (const node of descendants(added)) {
-					this.#limit(node, []);
+			const [removed = null] = init.removedNodes ?? [];
+			if (removed) {
+				this.#stopWaitingWithin(removed);
+			}
+			if (added && added === this.#removed) {
+				// Moved, which brings its scripts with it.
+				this.#waitWithin(added);
+			} else if (added) {
+				this.#awaitBranch(added);
+				if (this.#actor) {
+					for (const node of descendants(added)) {
+						this.#limit(node, []);
+					}
 				}
 			}
-			this.#removed = init.removedNodes?.[0] ?? null;
+			this.#removed = removed;
 			this.#queueChange((changes) => added && changes.added.push(added));
 		} else if (init.type === 'attributes' && init.attributeName === 'scripts') {
 			this.#limit(init.target, scriptURLs(init.oldValue, this.#hypermap.url));
@@ -540,6 +659,8 @@ export class ScriptHost {
 	#reconcile() {
 		const { added, scripts, errors } = this.#changes;
 		this.#changes = null;
+		// Scripts on a node removed by now are stopping: adding it isn't a move.
+		this.#removed = null;
 		if (this.#destroyed) {
 			return;
 		}
@@ -565,7 +686,7 @@ export class ScriptHost {
 				this.#startIn(node);
 			}
 		}
-		this.#advanceQueued();
+		this.#proceed();
 		// Last, since whoever hears of an error may close the frame.
 		for (const error of errors) {
 			this.#onError(error);

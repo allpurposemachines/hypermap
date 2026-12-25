@@ -11,7 +11,8 @@
 // same order, with the same outcome.
 
 import { addTap, withoutRecords } from './observer.js';
-import { decode, encode, HypermapList, HypermapMap, HypermapValue, mapInsertAt } from './nodes.js';
+import { decode, encode, HypermapList, HypermapMap, HypermapValue, mapInsertAt, setReady } from './nodes.js';
+import { awaitScripts, unreadyPaths } from './ready.js';
 
 const malformed = () => new TypeError('Malformed sync operation');
 
@@ -277,12 +278,15 @@ export class Upstream extends Endpoint {
 	#root;
 	#applying = false;
 	#last = null;
+	// What a replica starts from, and which nodes in it aren't ready.
 	snapshot;
+	unready;
 
 	constructor(root, send, options) {
 		super(root, send, options);
 		this.#root = root;
 		this.snapshot = encode(root);
+		this.unready = unreadyPaths(root);
 	}
 
 	tapped(init, path) {
@@ -297,8 +301,17 @@ export class Upstream extends Endpoint {
 			return;
 		}
 		change.item = { t: 'op', op: change.op };
+		const unready = change.added ? unreadyPaths(change.added) : [];
+		if (unready.length > 0) {
+			change.item.unready = unready;
+		}
 		this.#last = change;
 		this.enqueue(change.item);
+	}
+
+	// Says that the node at a path has become ready.
+	ready(path) {
+		this.enqueue({ t: 'ready', p: path });
 	}
 
 	// Applies a batch of the replica's operations, answering each in order.
@@ -328,11 +341,20 @@ export class Replica extends Endpoint {
 	#pending = [];
 	#mode = 'local';
 	#redoing = null;
+	// The paths that aren't ready in the node being added.
+	#unready = [];
 
-	constructor(snapshot, send, options) {
+	constructor(snapshot, send, { unready = [], ...options } = {}) {
 		const root = decode(snapshot);
 		super(root, send, options);
 		this.#root = root;
+		this.#setUnready(root, unready);
+	}
+
+	#setUnready(node, paths) {
+		for (const path of paths) {
+			setReady(resolve(node, path), false);
+		}
 	}
 
 	get root() {
@@ -351,6 +373,9 @@ export class Replica extends Endpoint {
 			this.#redoing.inverse.push(inverseOf(init, path));
 			return;
 		}
+		if (this.#mode === 'remote' && init.addedNodes?.length > 0) {
+			this.#setUnready(init.addedNodes[0], this.#unready);
+		}
 		if (this.#mode !== 'local') {
 			return;
 		}
@@ -367,6 +392,10 @@ export class Replica extends Endpoint {
 			last.node = null;
 			last.inverse.push(inverseOf(init, path));
 			return;
+		}
+		if (change.added) {
+			// As the user agent will, when it gets it.
+			awaitScripts(change.added);
 		}
 		const entry = {
 			op: change.op,
@@ -386,7 +415,14 @@ export class Replica extends Endpoint {
 		}
 		for (const item of items) {
 			if (item.t === 'op') {
+				this.#unready = item.unready ?? [];
 				this.#rebase(() => applyOp(this.#root, item.op));
+			} else if (item.t === 'ready') {
+				const node = this.nodeAt(item.p);
+				if (node) {
+					setReady(node, true);
+					node.dispatchEvent(new Event('ready'));
+				}
 			} else if (item.t === 'ack' || item.t === 'nack') {
 				const entry = this.#pending[0];
 				if (!entry || (item.t === 'ack') !== entry.applied) {

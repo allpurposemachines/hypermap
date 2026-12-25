@@ -36,7 +36,7 @@
 - **example_server/**: Example HyperMap services: Hono on Cloudflare Workers, with a Durable Object per todo list
 - **explorer/**: Simple HTML explorer UI
 - **wpt/**: Runs web-platform-tests inside script realms, for every realm host, with per-host expectations (issue #42)
-- **conformance/**: Language-neutral JSON test cases (pointers, parsing, sync operations, activation requests) that the polyfill and Mech both run; change the cases first when changing that behaviour
+- **conformance/**: Language-neutral JSON test cases (pointers, parsing, sync operations, activation requests, script lifecycles) that the polyfill and Mech both run; change the cases first when changing that behaviour
 
 ## Code Style
 - **JS**: ES modules (`type: module`), no build step (except the generated sandbox bundle), classes extend EventTarget

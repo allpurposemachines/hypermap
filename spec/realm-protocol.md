@@ -75,7 +75,7 @@ Errors are `{ name, message }`. The realm turns `TypeError`, `RangeError` and
 | `type` | Members | Meaning |
 |---|---|---|
 | `load` | `url` | Import the script. Sent once, first. |
-| `start` | `id`, `snapshot`, `url` | Start an instance on a replica made from `snapshot`. `url` is the resource's URL, which becomes its `Hypermap`'s `url`. |
+| `start` | `id`, `snapshot`, `unready`, `url` | Start an instance on a replica made from `snapshot`. `unready` lists the paths of the nodes in it that aren't ready (see "Readiness" below). `url` is the resource's URL, which becomes its `Hypermap`'s `url`. |
 | `sync` | `id`, `items` | Replica sync items for an instance (see below). |
 | `event` | `id`, `eventId`, `path`, `kind`, `value` | A client event at `path` in the instance's replica. `kind` is `use`, `beforeinput` or `input`; `value` is the input's value, or null. |
 | `act-result` | `actId`, `ok`, `value` or `error` | The outcome of an `act`. |
@@ -92,6 +92,7 @@ then is never mentioned to the realm.
 |---|---|---|
 | `loaded` | `error`? | The script was imported and exports a `start` function, or it failed. |
 | `started` | `id` | `start()` has returned or thrown. The realm sends any `ops` for changes it made first, so that the scripts below, which wait for this, start with them. Errors it throws or rejects with are reported separately. |
+| `settled` | `id` | What `start()` returned has settled: at once, unless it's a promise. The realm sends any `ops` for changes made by then first. |
 | `ops` | `id`, `ops` | Operations from the instance's replica, in order. |
 | `act` | `id`, `actId`, `action`, `path`, `value` or `data` | The script called `input()` (`action: 'input'`, with `value`) or `use()` (`action: 'use'`, with `data`). |
 | `event-result` | `eventId`, `canceled` | Whether the script canceled the event. |
@@ -175,7 +176,7 @@ The realm sends its operations in `ops`. The user agent applies each one and
 answers it, in order, with a sync item: `{ t: 'ack' }` if it applied, or
 `{ t: 'nack' }` if it didn't (the path no longer resolves, the type doesn't
 match, the attribute can't be set, and so on). It sends its own changes as
-`{ t: 'op', op }`.
+`{ t: 'op', op, unready }`.
 
 A replica applies its script's operations at once and keeps them pending until
 they're answered. When an `op` arrives, it undoes its pending operations,
@@ -184,14 +185,37 @@ apply are dropped, and will be nacked. Since the port is FIFO, both sides then
 apply the same operations in the same order. List indices aren't transformed
 yet, so a concurrent insert can land in a different place than intended (#39).
 
+## Readiness
+
+The user agent decides when nodes are ready (see "Readiness" in the spec), and
+its realms follow. A node is ready in a replica unless:
+
+- its path is in the `unready` of the `start` message the replica came from;
+- it came with an `op` item, and its path from the added node is in the item's
+  `unready`, which the user agent leaves out if there are none; or
+- its own script added it, other than by moving it, and it or a node below it
+  has a `scripts` attribute that isn't empty. The user agent marks the nodes
+  it adds for the realm in the same way, so they agree.
+
+It stays that way until the user agent sends `{ t: 'ready', p }` for its path,
+as a sync item, in order with the changes around it. The realm then makes the
+node ready and fires `ready` at it. A `move` operation never changes whether
+a node is ready.
+
+The user agent sends `ready` to every running instance whose subtree holds
+the node, its own node included, and for a node before its parent. If none of
+the scripts a script adds can run, because they were refused or aren't valid
+URLs, it sends `ready` at once.
+
 ## Trust
 
 Everything from a realm is untrusted: a script can patch its realm's port and
 send anything. A user agent:
 
 - ignores anything that isn't an object with a known `type`;
-- accepts `ops`, `act` and `started` only for its instances in that realm,
-  and `event-result` only for events it sent to that realm;
+- accepts `ops`, `act`, `started` and `settled` only for its instances in that
+  realm, once it has started them, and `event-result` only for events it sent
+  to that realm;
 - validates every operation, node encoding, path and value, and applies an
   operation only within the instance's subtree;
 - resolves action paths only within the instance's subtree;

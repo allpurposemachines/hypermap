@@ -26,7 +26,7 @@ use crate::pointer;
 use crate::realm::{RealmHandle, RealmHost};
 use crate::resource::{Capabilities, Resource};
 use crate::services::{ServiceClient, Services, scope_of};
-use crate::sync::{apply_op, ops_for, resolve};
+use crate::sync::{apply_op, moved_to, ops_for, resolve};
 use crate::tree::{ChangeKind, Key, Kind, NodeId, Tree};
 
 pub type Activate = Box<dyn Fn(Rc<Page>, NodeId) -> Pin<Box<dyn Future<Output = Result<()>>>>>;
@@ -43,6 +43,9 @@ pub struct PageOptions {
 	pub stop_grace: Duration,
 	/// How long a script holds up those below it before it's been called.
 	pub start_timeout: Duration,
+	/// How long to wait for the resource to be ready before it has loaded
+	/// anyway.
+	pub load_timeout: Duration,
 	/// Locks, broadcast channels and storage for scripts; pages sharing them
 	/// share them by scope (see scope_of).
 	pub services: Rc<Services>,
@@ -55,6 +58,7 @@ impl Default for PageOptions {
 			activation_timeout: Duration::from_secs(5),
 			stop_grace: Duration::from_secs(1),
 			start_timeout: Duration::from_secs(5),
+			load_timeout: Duration::from_secs(10),
 			services: Rc::new(Services::default()),
 		}
 	}
@@ -90,11 +94,22 @@ struct Instance {
 	started: bool,
 	outbox: Vec<Value>,
 	activation: Option<Activation>,
-	/// Resolved once it stops holding up those below it.
-	holding: Option<oneshot::Sender<()>>,
+	holding: bool,
 	timed: bool,
 	waiting_for: Option<u64>,
 	waiting: IndexSet<u64>,
+	/// Whether its node waits for it to settle before it's ready.
+	waited_for: bool,
+}
+
+/// What a node that isn't ready is waiting for: how many of its own
+/// instances to settle, and how many of its children, which are waiting
+/// within it.
+#[derive(Default)]
+struct Wait {
+	instances: usize,
+	children: usize,
+	within: Option<NodeId>,
 }
 
 struct PendingEvent {
@@ -117,6 +132,11 @@ struct State {
 	refused: HashMap<NodeId, HashSet<Url>>,
 	/// Instances to look at again, which may now be able to start.
 	queue: VecDeque<u64>,
+	/// The nodes that aren't ready: those with scripts on or below them that
+	/// haven't settled.
+	waits: HashMap<NodeId, Wait>,
+	/// Those whose counts have gone down, and may be ready.
+	checks: VecDeque<NodeId>,
 }
 
 pub struct Page {
@@ -129,7 +149,7 @@ pub struct Page {
 	on_warning: RefCell<Option<Rc<WarningHandler>>>,
 	this: Weak<Page>,
 	activation_serial: Cell<u64>,
-	started: watch::Sender<bool>,
+	loaded: watch::Sender<bool>,
 	/// Where the resource came from, which limits where its scripts connect.
 	address_space: Cell<AddressSpace>,
 }
@@ -172,7 +192,7 @@ impl Page {
 		let address_space = AddressSpace::of_url(&url);
 		let mut tree = resource.tree;
 		tree.take_changes();
-		Rc::new_cyclic(|this| Page {
+		let page = Rc::new_cyclic(|this| Page {
 			url,
 			host,
 			options,
@@ -189,15 +209,23 @@ impl Page {
 				reconcile: Reconcile::default(),
 				refused: HashMap::new(),
 				queue: VecDeque::new(),
+				waits: HashMap::new(),
+				checks: VecDeque::new(),
 			}),
 			activate: RefCell::new(None),
 			on_error: RefCell::new(None),
 			on_warning: RefCell::new(None),
 			this: this.clone(),
 			activation_serial: Cell::new(0),
-			started: watch::channel(false).0,
+			loaded: watch::channel(false).0,
 			address_space: Cell::new(address_space),
-		})
+		});
+		{
+			let mut state = page.state.borrow_mut();
+			let root = state.tree.root();
+			state.await_branch(root);
+		}
+		page
 	}
 
 	fn rc(&self) -> Rc<Page> {
@@ -423,27 +451,34 @@ impl Page {
 
 	// -- Scripts ---------------------------------------------------------------
 
-	/// Starts the scripts in the tree; resolves once they have all been
-	/// called, or failed, or taken too long.
+	/// Starts the scripts in the tree; resolves once the resource has loaded:
+	/// once its root is ready, or that has taken too long.
 	pub async fn start_scripts(&self) {
 		let root = self.with_tree(|tree| tree.root());
-		let called = self.start_in(root);
-		self.advance_queued();
-		for called in called {
-			let _ = called.await;
+		if self.is_ready(root) {
+			self.loaded.send_replace(true);
 		}
-		self.started.send_replace(true);
+		self.start_in(root);
+		self.proceed();
+		if tokio::time::timeout(self.options.load_timeout, self.loaded()).await.is_err() {
+			self.loaded.send_replace(true);
+		}
 	}
 
-	/// Resolves once start_scripts() has finished.
-	pub async fn scripts_started(&self) {
-		let _ = self.started.subscribe().wait_for(|started| *started).await;
+	/// Resolves once the resource has loaded.
+	pub async fn loaded(&self) {
+		let _ = self.loaded.subscribe().wait_for(|loaded| *loaded).await;
+	}
+
+	/// Whether the scripts on a node and below it have all settled.
+	pub fn is_ready(&self, node: NodeId) -> bool {
+		!self.state.borrow().waits.contains_key(&node)
 	}
 
 	/// Makes an instance of every script declared in a subtree that has none,
 	/// and queues it, with any there whose place in the tree may have
-	/// changed. Returns when each new one has stopped holding up others.
-	fn start_in(&self, root: NodeId) -> Vec<oneshot::Receiver<()>> {
+	/// changed.
+	fn start_in(&self, root: NodeId) {
 		let wanted: Vec<(NodeId, Url)> = {
 			let mut state = self.state.borrow_mut();
 			let state = &mut *state;
@@ -464,13 +499,19 @@ impl Page {
 			}
 			wanted
 		};
-		wanted.into_iter().map(|(node, url)| self.create_instance(node, url)).collect()
+		for (node, url) in wanted {
+			self.create_instance(node, url);
+		}
 	}
 
-	fn create_instance(&self, node: NodeId, url: Url) -> oneshot::Receiver<()> {
-		let (holding, called) = oneshot::channel();
+	fn create_instance(&self, node: NodeId, url: Url) {
 		let id = {
 			let mut state = self.state.borrow_mut();
+			let wait = state.waits.get_mut(&node);
+			let waited_for = wait.is_some();
+			if let Some(wait) = wait {
+				wait.instances += 1;
+			}
 			let id = state.next_id;
 			state.next_id += 1;
 			let instance = Instance {
@@ -480,10 +521,11 @@ impl Page {
 				started: false,
 				outbox: vec![],
 				activation: None,
-				holding: Some(holding),
+				holding: true,
 				timed: false,
 				waiting_for: None,
 				waiting: IndexSet::new(),
+				waited_for,
 			};
 			state.instances.insert(id, instance);
 			state.by_node.entry(node).or_default().insert(url.clone(), id);
@@ -504,7 +546,6 @@ impl Page {
 			}
 			Err(error) => self.fail(id, error),
 		}
-		called
 	}
 
 	/// Stops an instance whose script couldn't load.
@@ -515,12 +556,59 @@ impl Page {
 		}
 	}
 
-	/// Looks at the queued instances. The tree's changes have to have been
-	/// reconciled.
-	fn advance_queued(&self) {
+	/// Starts what can now start, and says what is now ready. The tree's
+	/// changes have to have been reconciled.
+	fn proceed(&self) {
 		loop {
-			let Some(id) = self.state.borrow_mut().queue.pop_front() else { return };
+			let Some(id) = self.state.borrow_mut().queue.pop_front() else { break };
 			self.advance(id);
+		}
+		loop {
+			let Some(node) = self.state.borrow_mut().checks.pop_front() else { break };
+			self.check(node);
+		}
+	}
+
+	/// If a node has nothing left to wait for, it's ready, and so may those
+	/// above it be. Scripts hear of it, children first.
+	fn check(&self, node: NodeId) {
+		let (mut told, mut loaded) = (IndexSet::new(), false);
+		{
+			let mut state = self.state.borrow_mut();
+			let state = &mut *state;
+			let mut next = Some(node).filter(|node| state.tree.is_attached(*node));
+			while let Some(node) = next
+				&& state.waits.get(&node).is_some_and(|wait| wait.instances == 0 && wait.children == 0)
+			{
+				next = state.waits.remove(&node).unwrap().within;
+				if let Some(wait) = next.and_then(|above| state.waits.get_mut(&above)) {
+					wait.children -= 1;
+				}
+				for (id, path) in state.instances_above(node) {
+					state.instances.get_mut(&id).unwrap().outbox.push(json!({ "t": "ready", "p": path }));
+					told.insert(id);
+				}
+				loaded |= node == state.tree.root();
+			}
+		}
+		for id in told {
+			self.flush(id);
+		}
+		if loaded {
+			self.loaded.send_replace(true);
+		}
+	}
+
+	/// An instance's start() has settled.
+	fn settle(&self, id: u64) {
+		let mut state = self.state.borrow_mut();
+		let state = &mut *state;
+		if let Some(instance) = state.instances.get_mut(&id)
+			&& std::mem::take(&mut instance.waited_for)
+			&& let Some(wait) = state.waits.get_mut(&instance.node)
+		{
+			wait.instances -= 1;
+			state.checks.push_back(instance.node);
 		}
 	}
 
@@ -542,7 +630,7 @@ impl Page {
 		if holding.is_some() {
 			return;
 		}
-		if instance.holding.is_some() && !instance.timed {
+		if instance.holding && !instance.timed {
 			instance.timed = true;
 			let page = self.this.clone();
 			let timeout = self.options.start_timeout;
@@ -550,13 +638,14 @@ impl Page {
 				tokio::time::sleep(timeout).await;
 				if let Some(page) = page.upgrade() {
 					page.release(id);
-					page.advance_queued();
+					page.proceed();
 				}
 			});
 		}
 		if let Some(handle) = instance.realm.and_then(|realm| state.realms.get(&realm)).and_then(|realm| realm.handle.as_ref()) {
 			instance.started = true;
-			handle.send(json!({ "type": "start", "id": id, "snapshot": state.tree.encode(node), "url": self.url.as_str() }));
+			let unready = unready_paths(&state.tree, &state.waits, node);
+			handle.send(json!({ "type": "start", "id": id, "snapshot": state.tree.encode(node), "unready": unready, "url": self.url.as_str() }));
 		}
 	}
 
@@ -566,9 +655,8 @@ impl Page {
 		let mut state = self.state.borrow_mut();
 		let state = &mut *state;
 		if let Some(instance) = state.instances.get_mut(&id)
-			&& let Some(holding) = instance.holding.take()
+			&& std::mem::take(&mut instance.holding)
 		{
-			let _ = holding.send(());
 			state.queue.extend(&instance.waiting);
 		}
 	}
@@ -633,12 +721,19 @@ impl Page {
 		match kind {
 			"loaded" => {
 				let error = message.get("error").filter(|e| !e.is_null()).map(|e| self.error_from(realm, e));
-				self.loaded(realm, error);
+				self.realm_loaded(realm, error);
 			}
 			"started" => {
 				if let Some(id) = instance {
 					self.release(id);
-					self.advance_queued();
+					self.proceed();
+				}
+			}
+			"settled" => {
+				if let Some(id) = instance {
+					self.release(id);
+					self.settle(id);
+					self.proceed();
 				}
 			}
 			"stopped" => self.retire(realm, id),
@@ -680,7 +775,7 @@ impl Page {
 	}
 
 	/// A realm's script has loaded, or failed to: it's only told once.
-	fn loaded(&self, realm: u64, error: Option<Error>) {
+	fn realm_loaded(&self, realm: u64, error: Option<Error>) {
 		let loading = {
 			let mut state = self.state.borrow_mut();
 			let state = &mut *state;
@@ -705,7 +800,7 @@ impl Page {
 				self.fail(id, error.clone());
 			}
 		}
-		self.advance_queued();
+		self.proceed();
 	}
 
 	fn error_from(&self, realm: u64, error: &Value) -> Error {
@@ -751,12 +846,14 @@ impl Page {
 		if changes.is_empty() {
 			return;
 		}
+		state.track(&changes);
 		for (id, instance) in state.instances.iter_mut() {
 			if Some(*id) == origin || !instance.started {
 				continue;
 			}
-			for op in ops_for(&state.tree, &changes, instance.node) {
-				instance.outbox.push(json!({ "t": "op", "op": op }));
+			for (op, added) in ops_for(&changes, instance.node) {
+				let unready = added.map(|node| unready_paths(&state.tree, &state.waits, node)).unwrap_or_default();
+				instance.outbox.push(if unready.is_empty() { json!({ "t": "op", "op": op }) } else { json!({ "t": "op", "op": op, "unready": unready }) });
 			}
 		}
 		state.pending_reconcile(&changes);
@@ -807,14 +904,14 @@ impl Page {
 					self.stop(id);
 				}
 			}
-			drop(self.start_in(node));
+			self.start_in(node);
 		}
 		for node in check.added {
 			if self.with_tree(|tree| tree.is_attached(node)) {
-				drop(self.start_in(node));
+				self.start_in(node);
 			}
 		}
-		self.advance_queued();
+		self.proceed();
 		for error in check.errors {
 			self.report(error);
 		}
@@ -824,6 +921,7 @@ impl Page {
 	/// are queued.
 	fn stop(&self, id: u64) {
 		self.release(id);
+		self.settle(id);
 		let (realm, started) = {
 			let mut state = self.state.borrow_mut();
 			let state = &mut *state;
@@ -888,6 +986,7 @@ impl Page {
 		state.instances.clear();
 		state.by_node.clear();
 		state.queue.clear();
+		self.loaded.send_replace(true);
 		for (_, mut realm) in state.realms.drain() {
 			if let Some(handle) = realm.handle.take() {
 				handle.destroy();
@@ -907,26 +1006,13 @@ impl Page {
 	async fn relay(&self, node: NodeId, kind: &str, value: Value, activation: bool) -> bool {
 		let targets: Vec<(u64, Vec<Value>)> = {
 			let mut state = self.state.borrow_mut();
-			let state = &mut *state;
-			let mut targets = vec![];
-			let mut tokens: Vec<Value> = vec![];
-			let mut current = Some(node);
+			let targets = state.instances_above(node);
 			let serial = self.activation_serial.get() + 1;
 			self.activation_serial.set(serial);
-			while let Some(at) = current {
-				for id in state.by_node.get(&at).map(|m| m.values().copied().collect::<Vec<_>>()).unwrap_or_default() {
-					let instance = state.instances.get_mut(&id).unwrap();
-					if instance.started {
-						if activation {
-							instance.activation = Some(Activation { until: Instant::now() + self.options.activation_timeout, serial });
-						}
-						targets.push((id, tokens.iter().rev().cloned().collect()));
-					}
+			if activation {
+				for (id, _) in &targets {
+					state.instances.get_mut(id).unwrap().activation = Some(Activation { until: Instant::now() + self.options.activation_timeout, serial });
 				}
-				if let Some(key) = state.tree.key_of(at) {
-					tokens.push(key.to_json());
-				}
-				current = state.tree.parent(at);
 			}
 			targets
 		};
@@ -1025,6 +1111,26 @@ impl Page {
 	}
 }
 
+/// The paths, from a node, of those on and below it that aren't ready.
+fn unready_paths(tree: &Tree, waits: &HashMap<NodeId, Wait>, root: NodeId) -> Vec<Value> {
+	let mut paths = vec![];
+	if waits.is_empty() {
+		return paths;
+	}
+	let mut path: Vec<Value> = vec![];
+	let mut stack = vec![(0, None, root)];
+	while let Some((depth, key, node)) = stack.pop() {
+		path.truncate(depth);
+		path.extend(key);
+		if waits.contains_key(&node) {
+			paths.push(Value::Array(path.clone()));
+		}
+		let below = path.len();
+		stack.extend(tree.children(node).into_iter().rev().map(|(key, child)| (below, Some(key.to_json()), child)));
+	}
+	paths
+}
+
 #[derive(Default)]
 struct Reconcile {
 	added: Vec<NodeId>,
@@ -1038,13 +1144,104 @@ impl State {
 	fn holding(&self, node: NodeId) -> Option<u64> {
 		let mut above = self.tree.parent(node);
 		while let Some(node) = above {
-			let holding = self.by_node.get(&node).into_iter().flat_map(IndexMap::values).find(|id| self.instances[*id].holding.is_some());
+			let holding = self.by_node.get(&node).into_iter().flat_map(IndexMap::values).find(|id| self.instances[*id].holding);
 			if holding.is_some() {
 				return holding.copied();
 			}
 			above = self.tree.parent(node);
 		}
 		None
+	}
+
+	/// The running instances whose subtree holds a node, with its path in
+	/// each, nearest first.
+	fn instances_above(&self, node: NodeId) -> Vec<(u64, Vec<Value>)> {
+		let mut found = vec![];
+		let mut tokens: Vec<Value> = vec![];
+		let mut current = Some(node);
+		while let Some(at) = current {
+			for id in self.by_node.get(&at).into_iter().flat_map(IndexMap::values) {
+				if self.instances[id].started {
+					found.push((*id, tokens.iter().rev().cloned().collect()));
+				}
+			}
+			if let Some(key) = self.tree.key_of(at) {
+				tokens.push(key.to_json());
+			}
+			current = self.tree.parent(at);
+		}
+		found
+	}
+
+	/// A branch is new to the tree: every node with scripts on or below it
+	/// isn't ready until they've settled.
+	fn await_branch(&mut self, root: NodeId) {
+		let nodes = self.tree.descendants(root);
+		for node in &nodes {
+			if self.tree.attribute(*node, "scripts").and_then(Value::as_array).is_none_or(Vec::is_empty) {
+				continue;
+			}
+			let mut at = *node;
+			while self.waits.insert(at, Wait::default()).is_none() && at != root {
+				at = self.tree.parent(at).unwrap();
+			}
+		}
+		for node in nodes {
+			if self.waits.contains_key(&node) {
+				self.checks.push_back(node);
+				self.wait_within(node);
+			}
+		}
+	}
+
+	/// A node that isn't ready was added to its parent, which waits for it
+	/// unless it's ready already: what's ready stays ready.
+	fn wait_within(&mut self, node: NodeId) {
+		let above = self.tree.parent(node);
+		if self.waits.contains_key(&node)
+			&& let Some(above) = above
+			&& let Some(wait) = self.waits.get_mut(&above)
+		{
+			wait.children += 1;
+			self.waits.get_mut(&node).unwrap().within = Some(above);
+		}
+	}
+
+	fn stop_waiting_within(&mut self, node: NodeId) {
+		if let Some(above) = self.waits.get_mut(&node).and_then(|wait| wait.within.take())
+			&& let Some(wait) = self.waits.get_mut(&above)
+		{
+			wait.children -= 1;
+			self.checks.push_back(above);
+		}
+	}
+
+	/// Follows changes to the tree in what isn't ready.
+	fn track(&mut self, changes: &[crate::tree::Change]) {
+		let mut removed = false;
+		for (index, change) in changes.iter().enumerate() {
+			match &change.kind {
+				ChangeKind::Removed { node, .. } => {
+					self.stop_waiting_within(*node);
+					removed = true;
+				}
+				ChangeKind::Added { node, replaced, .. } => {
+					if let Some(old) = replaced {
+						self.stop_waiting_within(*old);
+						removed = true;
+					}
+					if index > 0 && moved_to(changes, index - 1).is_some() {
+						self.wait_within(*node);
+					} else {
+						self.await_branch(*node);
+					}
+				}
+				_ => {}
+			}
+		}
+		if removed && !self.waits.is_empty() {
+			self.waits.retain(|node, _| self.tree.exists(*node));
+		}
 	}
 
 	/// Applies an operation for a script, or for the client if it's None, and

@@ -97,8 +97,8 @@ export class SandboxRuntime {
 		}
 	}
 
-	#start({ id, snapshot, url }) {
-		const replica = new Replica(snapshot, (ops) => this.#post({ type: 'ops', id, ops }));
+	#start({ id, snapshot, unready, url }) {
+		const replica = new Replica(snapshot, (ops) => this.#post({ type: 'ops', id, ops }), { unready });
 		const hypermap = new Hypermap(replica.root);
 		setUrl(hypermap, url);
 		setHooks(hypermap, {
@@ -109,11 +109,9 @@ export class SandboxRuntime {
 		});
 		const controller = new AbortController();
 		this.#instances.set(id, { replica, hypermap, controller });
+		let result;
 		try {
-			const result = this.#module.start(hypermap, { signal: controller.signal });
-			if (typeof result?.then === 'function') {
-				result.then(null, (error) => this.#report(id, error));
-			}
+			result = this.#module.start(hypermap, { signal: controller.signal });
 		} catch (error) {
 			this.#report(id, error);
 		}
@@ -121,6 +119,20 @@ export class SandboxRuntime {
 		// the user agent starts now.
 		replica.flush();
 		this.#post({ type: 'started', id });
+		this.#settle(id, replica, result);
+	}
+
+	// Says when a script's start() has settled, after what it changed.
+	async #settle(id, replica, result) {
+		try {
+			await result;
+		} catch (error) {
+			this.#report(id, error);
+		}
+		if (!replica.closed) {
+			replica.flush();
+			this.#post({ type: 'settled', id });
+		}
 	}
 
 	#report(id, error) {

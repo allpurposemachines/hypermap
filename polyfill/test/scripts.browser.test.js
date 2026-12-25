@@ -45,6 +45,31 @@ describe('scripts in sandboxes', () => {
 		frame.close();
 	});
 
+	it('make the resource ready once they settle, which is when the frame loads', async () => {
+		const inner = await scriptURL(`export const start = async (hypermap) => {
+			await new Promise((resolve) => setTimeout(resolve, 200));
+			hypermap.root.set('result', 42);
+		};`);
+		const outer = await scriptURL(`export const start = (hypermap) => {
+			const widget = hypermap.root.at('widget');
+			const before = widget.ready;
+			widget.addEventListener('ready', () => hypermap.root.set('seen', [before, widget.ready, widget.at('result').value]));
+		};`);
+		const frame = await openWith({ '#': { scripts: [outer] }, widget: { '#': { scripts: [inner] } } });
+		const { root } = frame.hypermap;
+		expect(root.ready).toBe(false);
+		const events = [];
+		root.addEventListener('ready', () => events.push('ready'));
+		frame.addEventListener('load', () => events.push('load'));
+		await until(() => events.length === 2);
+		expect(events).toEqual(['ready', 'load']);
+		expect(root.ready).toBe(true);
+		expect(frame.hypermap.node('/widget/result').value).toBe(42);
+		await until(() => root.has('seen'));
+		expect(root.at('seen').toJSON()).toEqual([false, true, 42]);
+		frame.close();
+	});
+
 	it('are isolated from the embedding page and have an opaque origin', async () => {
 		const script = await scriptURL(`export const start = (hypermap) => {
 			const check = (fn) => { try { return String(fn()); } catch (error) { return error.name; } };

@@ -48,6 +48,9 @@ In short:
   instance works on a replica of its subtree, kept in sync with the page's
   tree. The sandbox lets a script send data only to the resource's origin and
   its own, however it tries (see `test/isolation.browser.test.js`).
+- **Scripts start from the root down**, and a node is `ready`, with an event
+  of the same name, once the scripts on it and below it have settled. The
+  frame's `load` event fires when the root is ready, or after 10 seconds.
 
 It has no runtime dependencies.
 

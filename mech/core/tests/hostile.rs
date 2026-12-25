@@ -49,6 +49,7 @@ impl FakeRealm {
 					let id = message["id"].as_u64().unwrap();
 					started.push(id);
 					self.send(json!({ "type": "started", "id": id }));
+					self.send(json!({ "type": "settled", "id": id }));
 				}
 				Some("event") if answer => {
 					self.send(json!({ "type": "event-result", "eventId": message["eventId"], "canceled": false }));
@@ -134,7 +135,7 @@ fn cannot_reach_outside_its_subtree() {
 		assert_eq!(page.source("/ab/kept").unwrap(), true);
 		assert_eq!(page.source("/a/x").unwrap(), 1);
 		let (messages, _) = evil.borrow_mut().pump();
-		let sync: Vec<&Value> = messages.iter().filter(|m| m["type"] == "sync").flat_map(|m| m["items"].as_array().unwrap()).collect();
+		let sync: Vec<&Value> = messages.iter().filter(|m| m["type"] == "sync").flat_map(|m| m["items"].as_array().unwrap()).filter(|item| item["t"] != "ready").collect();
 		assert_eq!(sync, vec![&json!({ "t": "ack" }), &json!({ "t": "nack" })]);
 		let act = messages.iter().find(|m| m["type"] == "act-result").unwrap();
 		assert_eq!(act["error"]["name"], "SyntaxError");

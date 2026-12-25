@@ -80,12 +80,16 @@ describe('navigator.locks', () => {
 		const services = new ScriptServices();
 		const log = [];
 		let releaseA;
-		await page(services, origin('a'), (g) => g.navigator.locks.request('r', () => {
-			log.push('a');
-			return new Promise((resolve) => { releaseA = resolve; });
-		}));
+		await page(services, origin('a'), (g) => {
+			g.navigator.locks.request('r', () => {
+				log.push('a');
+				return new Promise((resolve) => { releaseA = resolve; });
+			});
+		});
 		await until(() => log.includes('a'));
-		await page(services, origin('b'), (g) => g.navigator.locks.request('r', () => log.push('same origin')));
+		await page(services, origin('b'), (g) => {
+			g.navigator.locks.request('r', () => log.push('same origin'));
+		});
 		await page(services, 'https://other.example/', (g) => g.navigator.locks.request('r', () => log.push('other origin')));
 		await until(() => log.includes('other origin'));
 		expect(log).toEqual(['a', 'other origin']);
@@ -194,12 +198,16 @@ describe('navigator.locks', () => {
 	it('releases a realm\'s locks when its page goes away', async () => {
 		const services = new ScriptServices();
 		const log = [];
-		const first = await page(services, origin(), (g) => g.navigator.locks.request('r', () => {
-			log.push('held');
-			return new Promise(() => {});
-		}));
+		const first = await page(services, origin(), (g) => {
+			g.navigator.locks.request('r', () => {
+				log.push('held');
+				return new Promise(() => {});
+			});
+		});
 		await until(() => log.includes('held'));
-		await page(services, origin(), (g) => g.navigator.locks.request('r', () => log.push('after')));
+		await page(services, origin(), (g) => {
+			g.navigator.locks.request('r', () => log.push('after'));
+		});
 		await tick();
 		expect(log).toEqual(['held']);
 		first.host.destroy();
@@ -375,7 +383,7 @@ describe('storage', () => {
 		await page(services, origin(), async (g) => {
 			new g.BroadcastChannel('news').onmessage = (event) => heard.push(event.data);
 			await g.storage.set('token', 'secret');
-			await g.navigator.locks.request('r', () => new Promise(() => {}));
+			g.navigator.locks.request('r', () => new Promise(() => {}));
 		});
 		let seen;
 		await page(services, origin(), async (g) => {

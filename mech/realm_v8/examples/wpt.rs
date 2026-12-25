@@ -106,7 +106,8 @@ async fn run(server: &Url, test: &str, timeout: Duration) -> Value {
 	let errors = Rc::new(std::cell::RefCell::new(vec![]));
 	let seen = errors.clone();
 	page.set_error_handler(Box::new(move |error| seen.borrow_mut().push(error.message)));
-	page.start_scripts().await;
+	let scripts = page.clone();
+	tokio::task::spawn_local(async move { scripts.start_scripts().await });
 	let result = tokio::time::timeout(timeout + Duration::from_secs(10), async {
 		loop {
 			if let Some(result) = page.source("/result") {

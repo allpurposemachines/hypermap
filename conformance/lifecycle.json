@@ -25,6 +25,7 @@
 				{
 					"do": ["ops", "https://cdn.example/a.js", [{ "t": "set", "p": [], "k": "b", "n": [0, { "scripts": ["https://other.example/x.js?data=1"] }, []] }]],
 					"errors": ["NotAllowedError"],
+					"ready": { "https://cdn.example/a.js": [["b"]] },
 					"source": { "a": { "#": { "scripts": ["https://cdn.example/a.js"] }, "b": { "#": { "scripts": ["https://other.example/x.js?data=1"] } } } }
 				}
 			]
@@ -38,7 +39,8 @@
 				{ "do": ["called", "https://service.example/a.js"] },
 				{
 					"do": ["ops", "https://service.example/a.js", [{ "t": "set", "p": [], "k": "b", "n": [0, { "scripts": ["http://service.example/x.js", "https://service.example:8443/x.js", "data:text/javascript,import%20%22https://other.example/%22"] }, []] }]],
-					"errors": ["NotAllowedError", "NotAllowedError", "NotAllowedError"]
+					"errors": ["NotAllowedError", "NotAllowedError", "NotAllowedError"],
+					"ready": { "https://service.example/a.js": [["b"]] }
 				}
 			]
 		},
@@ -55,7 +57,8 @@
 						[0, { "scripts": ["https://other.example/x.js"] }, []]
 					]] }]],
 					"loading": ["https://service.example/y.js"],
-					"errors": ["NotAllowedError", "NotAllowedError"]
+					"errors": ["NotAllowedError", "NotAllowedError"],
+					"ready": { "https://service.example/a.js": [["list", 1]] }
 				}
 			]
 		},
@@ -76,7 +79,7 @@
 					"loading": ["https://service.example/z.js"],
 					"errors": ["NotAllowedError"]
 				},
-				{ "do": ["ops", "https://service.example/a.js", [{ "t": "attr", "p": ["b"], "name": "scripts", "remove": true }]], "stopped": ["https://other.example/x.js"] },
+				{ "do": ["ops", "https://service.example/a.js", [{ "t": "attr", "p": ["b"], "name": "scripts", "remove": true }]], "stopped": ["https://other.example/x.js"], "ready": { "https://service.example/a.js": [["b"]] } },
 				{ "do": ["ops", "https://service.example/a.js", [{ "t": "attr", "p": ["b"], "name": "scripts", "v": ["https://other.example/x.js"] }]], "errors": ["NotAllowedError"] }
 			]
 		},
@@ -109,7 +112,8 @@
 				{ "do": ["called", "https://other.example/x.js"] },
 				{
 					"do": ["ops", "https://service.example/a.js", [{ "t": "set", "p": [], "k": "c", "n": [0, { "scripts": ["https://other.example/x.js"] }, []] }]],
-					"errors": ["NotAllowedError"]
+					"errors": ["NotAllowedError"],
+					"ready": { "https://service.example/a.js": [["c"]] }
 				}
 			]
 		},
@@ -120,7 +124,7 @@
 				{ "do": ["open"], "loading": ["https://service.example/a.js"] },
 				{ "do": ["load", "https://service.example/a.js"], "started": [["https://service.example/a.js", { "#": { "scripts": ["/a.js"] } }]] },
 				{ "do": ["called", "https://service.example/a.js"] },
-				{ "do": ["ops", "https://service.example/a.js", [{ "t": "set", "p": [], "k": "b", "n": [0, { "scripts": ["https://other.example/x.js"] }, []] }]], "errors": ["NotAllowedError"] },
+				{ "do": ["ops", "https://service.example/a.js", [{ "t": "set", "p": [], "k": "b", "n": [0, { "scripts": ["https://other.example/x.js"] }, []] }]], "errors": ["NotAllowedError"], "ready": { "https://service.example/a.js": [["b"]] } },
 				{ "do": ["client", { "t": "move", "from": { "p": [], "k": "b" }, "to": { "p": [], "k": "c" }, "mode": "set" }] },
 				{
 					"do": ["client", { "t": "attr", "p": ["c"], "name": "scripts", "v": ["https://other.example/x.js", "https://other.example/y.js"] }],
@@ -231,7 +235,7 @@
 				{ "do": ["wait", 4900] },
 				{ "do": ["wait", 200] },
 				{ "do": ["wait", 4700] },
-				{ "do": ["wait", 300], "started": [["https://service.example/inner.js", { "#": { "scripts": ["/inner.js"] } }]] },
+				{ "do": ["wait", 300], "started": [["https://service.example/inner.js", { "#": { "scripts": ["/inner.js"] } }]], "load": true },
 				{ "do": ["load", "https://service.example/middle.js"], "started": [["https://service.example/middle.js", { "#": { "scripts": ["/middle.js"] }, "b": { "#": { "scripts": ["/inner.js"] } } }]] },
 				{ "do": ["load", "https://service.example/outer.js"], "started": [["https://service.example/outer.js", { "#": { "scripts": ["/outer.js"] }, "a": { "#": { "scripts": ["/middle.js"] }, "b": { "#": { "scripts": ["/inner.js"] } } } }]] }
 			]
@@ -265,7 +269,7 @@
 			"steps": [
 				{ "do": ["open"], "loading": ["https://service.example/outer.js", "https://service.example/inner.js"] },
 				{ "do": ["load", "https://service.example/inner.js"] },
-				{ "do": ["client", { "t": "delete", "p": [], "k": "a" }] },
+				{ "do": ["client", { "t": "delete", "p": [], "k": "a" }], "load": true },
 				{ "do": ["load", "https://service.example/outer.js"] },
 				{ "do": ["wait", 6000] }
 			]
@@ -300,7 +304,7 @@
 			"name": "a branch added to a running tree starts from its root down",
 			"source": { "a": 1 },
 			"steps": [
-				{ "do": ["open"], "loading": [] },
+				{ "do": ["open"], "loading": [], "load": true },
 				{ "do": ["client", { "t": "set", "p": [], "k": "b", "n": [0, { "scripts": ["/outer.js"] }, [["a", [0, { "scripts": ["/inner.js"] }, []]]]] }], "loading": ["https://service.example/outer.js", "https://service.example/inner.js"] },
 				{ "do": ["load", "https://service.example/inner.js"] },
 				{ "do": ["load", "https://service.example/outer.js"], "started": [["https://service.example/outer.js", { "#": { "scripts": ["/outer.js"] }, "a": { "#": { "scripts": ["/inner.js"] } } }]] },
@@ -330,6 +334,170 @@
 				{ "do": ["load", "https://service.example/s.js"], "started": [["https://service.example/s.js", { "#": { "scripts": ["/s.js"] }, "n": 1 }]] },
 				{ "do": ["called", "https://service.example/s.js"] },
 				{ "do": ["client", { "t": "set", "p": [], "k": "a", "n": [0, { "scripts": ["/s.js"] }, [["n", [2, null, 2]]]] }], "stopped": ["https://service.example/s.js"], "started": [["https://service.example/s.js 2", { "#": { "scripts": ["/s.js"] }, "n": 2 }]] }
+			]
+		},
+		{
+			"name": "a resource without scripts is ready at once",
+			"source": { "a": { "b": [1] } },
+			"steps": [
+				{ "do": ["open"], "loading": [], "load": true, "unready": [] }
+			]
+		},
+		{
+			"name": "nodes are ready from the leaves up, once the scripts on and below them have settled",
+			"source": { "#": { "scripts": ["/outer.js"] }, "a": { "b": { "#": { "scripts": ["/inner.js"] } } }, "c": 1 },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/outer.js", "https://service.example/inner.js"], "unready": ["", "/a", "/a/b"] },
+				{ "do": ["load", "https://service.example/outer.js"], "started": [["https://service.example/outer.js", { "#": { "scripts": ["/outer.js"] }, "a": { "b": { "#": { "scripts": ["/inner.js"] } } }, "c": 1 }, [[], ["a"], ["a", "b"]]]] },
+				{ "do": ["called", "https://service.example/outer.js"] },
+				{ "do": ["settled", "https://service.example/outer.js"], "unready": ["", "/a", "/a/b"] },
+				{ "do": ["load", "https://service.example/inner.js"], "started": [["https://service.example/inner.js", { "#": { "scripts": ["/inner.js"] } }, [[]]]] },
+				{ "do": ["called", "https://service.example/inner.js"] },
+				{ "do": ["settled", "https://service.example/inner.js"], "ready": { "https://service.example/outer.js": [["a", "b"], ["a"], []], "https://service.example/inner.js": [[]] }, "load": true, "unready": [] }
+			]
+		},
+		{
+			"name": "a node with scripts waits for its own as well as those below it",
+			"source": { "#": { "scripts": ["/outer.js"] }, "a": { "#": { "scripts": ["/inner.js"] } } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/outer.js", "https://service.example/inner.js"] },
+				{ "do": ["load", "https://service.example/outer.js"], "started": [["https://service.example/outer.js", { "#": { "scripts": ["/outer.js"] }, "a": { "#": { "scripts": ["/inner.js"] } } }]] },
+				{ "do": ["called", "https://service.example/outer.js"] },
+				{ "do": ["load", "https://service.example/inner.js"], "started": [["https://service.example/inner.js", { "#": { "scripts": ["/inner.js"] } }]] },
+				{ "do": ["called", "https://service.example/inner.js"] },
+				{ "do": ["settled", "https://service.example/inner.js"], "ready": { "https://service.example/outer.js": [["a"]], "https://service.example/inner.js": [[]] }, "unready": [""] },
+				{ "do": ["settled", "https://service.example/outer.js"], "ready": { "https://service.example/outer.js": [[]] }, "load": true }
+			]
+		},
+		{
+			"name": "a script that starts later is told only what isn't ready then",
+			"source": { "#": { "scripts": ["/slow.js"] }, "a": { "#": { "scripts": ["/a.js"] } }, "b": { "#": { "scripts": ["/b.js"] } } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/slow.js", "https://service.example/a.js", "https://service.example/b.js"] },
+				{ "do": ["load", "https://service.example/a.js"] },
+				{ "do": ["load", "https://service.example/b.js"] },
+				{ "do": ["wait", 5100], "started": [["https://service.example/a.js", { "#": { "scripts": ["/a.js"] } }], ["https://service.example/b.js", { "#": { "scripts": ["/b.js"] } }]] },
+				{ "do": ["called", "https://service.example/a.js"] },
+				{ "do": ["settled", "https://service.example/a.js"], "ready": { "https://service.example/a.js": [[]] } },
+				{ "do": ["load", "https://service.example/slow.js"], "started": [["https://service.example/slow.js", { "#": { "scripts": ["/slow.js"] }, "a": { "#": { "scripts": ["/a.js"] } }, "b": { "#": { "scripts": ["/b.js"] } } }, [[], ["b"]]]] }
+			]
+		},
+		{
+			"name": "a script that fails to load, or stops, no longer keeps its node from being ready",
+			"source": { "a": { "#": { "scripts": ["/missing.js"] } }, "b": { "#": { "scripts": ["/b.js"] } } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/missing.js", "https://service.example/b.js"], "unready": ["", "/a", "/b"] },
+				{ "do": ["fail", "https://service.example/missing.js"], "errors": ["TypeError"], "unready": ["", "/b"] },
+				{ "do": ["load", "https://service.example/b.js"], "started": [["https://service.example/b.js", { "#": { "scripts": ["/b.js"] } }]] },
+				{ "do": ["called", "https://service.example/b.js"] },
+				{ "do": ["client", { "t": "attr", "p": ["b"], "name": "scripts", "remove": true }], "stopped": ["https://service.example/b.js"], "load": true, "unready": [] }
+			]
+		},
+		{
+			"name": "a node whose scripts are all invalid is ready at once",
+			"source": { "a": { "#": { "scripts": ["https://["] } } },
+			"steps": [
+				{ "do": ["open"], "loading": [], "load": true, "unready": [] }
+			]
+		},
+		{
+			"name": "a branch added to a ready tree becomes ready on its own",
+			"source": { "#": { "scripts": ["/outer.js"] } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/outer.js"] },
+				{ "do": ["load", "https://service.example/outer.js"], "started": [["https://service.example/outer.js", { "#": { "scripts": ["/outer.js"] } }]] },
+				{ "do": ["called", "https://service.example/outer.js"] },
+				{ "do": ["settled", "https://service.example/outer.js"], "ready": { "https://service.example/outer.js": [[]] }, "load": true, "unready": [] },
+				{ "do": ["client", { "t": "set", "p": [], "k": "a", "n": [0, null, [["b", [0, { "scripts": ["/inner.js"] }, []]]]] }], "loading": ["https://service.example/inner.js"], "sync": { "https://service.example/outer.js": [{ "t": "op", "op": { "t": "set", "p": [], "k": "a", "n": [0, null, [["b", [0, { "scripts": ["/inner.js"] }, []]]]] }, "unready": [[], ["b"]] }] }, "unready": ["/a", "/a/b"] },
+				{ "do": ["load", "https://service.example/inner.js"], "started": [["https://service.example/inner.js", { "#": { "scripts": ["/inner.js"] } }]] },
+				{ "do": ["called", "https://service.example/inner.js"] },
+				{ "do": ["settled", "https://service.example/inner.js"], "ready": { "https://service.example/outer.js": [["a", "b"], ["a"]], "https://service.example/inner.js": [[]] }, "unready": [] }
+			]
+		},
+		{
+			"name": "a branch a script adds before it settles is waited for",
+			"source": { "#": { "scripts": ["/outer.js"] } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/outer.js"] },
+				{ "do": ["load", "https://service.example/outer.js"], "started": [["https://service.example/outer.js", { "#": { "scripts": ["/outer.js"] } }]] },
+				{ "do": ["ops", "https://service.example/outer.js", [{ "t": "set", "p": [], "k": "a", "n": [0, { "scripts": ["/inner.js"] }, []] }]], "loading": ["https://service.example/inner.js"], "sync": { "https://service.example/outer.js": [{ "t": "ack" }] }, "unready": ["", "/a"] },
+				{ "do": ["called", "https://service.example/outer.js"] },
+				{ "do": ["settled", "https://service.example/outer.js"], "unready": ["", "/a"] },
+				{ "do": ["load", "https://service.example/inner.js"], "started": [["https://service.example/inner.js", { "#": { "scripts": ["/inner.js"] } }]] },
+				{ "do": ["called", "https://service.example/inner.js"] },
+				{ "do": ["settled", "https://service.example/inner.js"], "ready": { "https://service.example/outer.js": [["a"], []], "https://service.example/inner.js": [[]] }, "load": true, "unready": [] }
+			]
+		},
+		{
+			"name": "a branch whose scripts are refused is ready once the script that added it hears so",
+			"source": { "#": { "scripts": ["/outer.js"] } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/outer.js"] },
+				{ "do": ["load", "https://service.example/outer.js"], "started": [["https://service.example/outer.js", { "#": { "scripts": ["/outer.js"] } }]] },
+				{ "do": ["called", "https://service.example/outer.js"] },
+				{ "do": ["settled", "https://service.example/outer.js"], "ready": { "https://service.example/outer.js": [[]] }, "load": true, "unready": [] },
+				{ "do": ["ops", "https://service.example/outer.js", [{ "t": "set", "p": [], "k": "a", "n": [0, { "scripts": ["https://other.example/x.js"] }, []] }]], "errors": ["NotAllowedError"], "ready": { "https://service.example/outer.js": [["a"]] }, "unready": [] }
+			]
+		},
+		{
+			"name": "removing or replacing what isn't ready leaves the nodes above it ready",
+			"source": { "#": { "scripts": ["/outer.js"] }, "a": { "b": { "#": { "scripts": ["/b.js"] } } }, "c": { "d": { "#": { "scripts": ["/d.js"] } } } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/outer.js", "https://service.example/b.js", "https://service.example/d.js"] },
+				{ "do": ["load", "https://service.example/outer.js"], "started": [["https://service.example/outer.js", { "#": { "scripts": ["/outer.js"] }, "a": { "b": { "#": { "scripts": ["/b.js"] } } }, "c": { "d": { "#": { "scripts": ["/d.js"] } } } }]] },
+				{ "do": ["called", "https://service.example/outer.js"] },
+				{ "do": ["settled", "https://service.example/outer.js"], "unready": ["", "/a", "/a/b", "/c", "/c/d"] },
+				{ "do": ["client", { "t": "delete", "p": ["a"], "k": "b" }], "ready": { "https://service.example/outer.js": [["a"]] }, "unready": ["", "/c", "/c/d"] },
+				{ "do": ["client", { "t": "set", "p": ["c"], "k": "d", "n": [2, null, 1] }], "ready": { "https://service.example/outer.js": [["c"], []] }, "load": true, "unready": [] }
+			]
+		},
+		{
+			"name": "a moved node keeps its readiness, and those above it now wait for it instead",
+			"source": { "#": { "scripts": ["/outer.js"] }, "x": { "w": { "#": { "scripts": ["/w.js"] } } }, "y": { "#": { "scripts": ["/y.js"] } } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/outer.js", "https://service.example/w.js", "https://service.example/y.js"] },
+				{ "do": ["load", "https://service.example/outer.js"], "started": [["https://service.example/outer.js", { "#": { "scripts": ["/outer.js"] }, "x": { "w": { "#": { "scripts": ["/w.js"] } } }, "y": { "#": { "scripts": ["/y.js"] } } }]] },
+				{ "do": ["called", "https://service.example/outer.js"] },
+				{ "do": ["settled", "https://service.example/outer.js"] },
+				{ "do": ["load", "https://service.example/w.js"], "started": [["https://service.example/w.js", { "#": { "scripts": ["/w.js"] } }]] },
+				{ "do": ["called", "https://service.example/w.js"] },
+				{ "do": ["load", "https://service.example/y.js"], "started": [["https://service.example/y.js", { "#": { "scripts": ["/y.js"] } }]] },
+				{ "do": ["called", "https://service.example/y.js"] },
+				{ "do": ["client", { "t": "move", "from": { "p": ["x"], "k": "w" }, "to": { "p": ["y"], "k": "w" }, "mode": "set" }], "ready": { "https://service.example/outer.js": [["x"]] }, "sync": { "https://service.example/y.js": [{ "t": "op", "op": { "t": "set", "p": [], "k": "w", "n": [0, { "scripts": ["/w.js"] }, []] }, "unready": [[]] }] }, "unready": ["", "/y", "/y/w"] },
+				{ "do": ["settled", "https://service.example/y.js"], "unready": ["", "/y", "/y/w"] },
+				{ "do": ["settled", "https://service.example/w.js"], "ready": { "https://service.example/outer.js": [["y", "w"], ["y"], []], "https://service.example/w.js": [[]], "https://service.example/y.js": [["w"], []] }, "load": true, "unready": [] },
+				{ "do": ["client", { "t": "move", "from": { "p": ["y"], "k": "w" }, "to": { "p": ["x"], "k": "w" }, "mode": "set" }], "unready": [] },
+				{ "do": ["client", { "t": "move", "from": { "p": ["x"], "k": "w" }, "to": { "p": ["y"], "k": "w" }, "mode": "set" }], "sync": { "https://service.example/y.js": [{ "t": "op", "op": { "t": "set", "p": [], "k": "w", "n": [0, { "scripts": ["/w.js"] }, []] } }] }, "unready": [] }
+			]
+		},
+		{
+			"name": "a script added to a node that isn't ready is waited for, but one added to a ready node isn't",
+			"source": { "a": { "#": { "scripts": ["/a.js"] } }, "b": 1 },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/a.js"] },
+				{ "do": ["client", { "t": "attr", "p": ["a"], "name": "scripts", "v": ["/a.js", "/b.js"] }], "loading": ["https://service.example/b.js"] },
+				{ "do": ["load", "https://service.example/a.js"], "started": [["https://service.example/a.js", { "#": { "scripts": ["/a.js", "/b.js"] } }]] },
+				{ "do": ["called", "https://service.example/a.js"] },
+				{ "do": ["settled", "https://service.example/a.js"], "unready": ["", "/a"] },
+				{ "do": ["load", "https://service.example/b.js"], "started": [["https://service.example/b.js", { "#": { "scripts": ["/a.js", "/b.js"] } }]] },
+				{ "do": ["called", "https://service.example/b.js"] },
+				{ "do": ["settled", "https://service.example/b.js"], "ready": { "https://service.example/a.js": [[]], "https://service.example/b.js": [[]] }, "load": true, "unready": [] },
+				{ "do": ["client", { "t": "attr", "p": ["b"], "name": "scripts", "v": ["/c.js"] }], "loading": ["https://service.example/c.js"], "unready": [] },
+				{ "do": ["load", "https://service.example/c.js"], "started": [["https://service.example/c.js", 1, []]] },
+				{ "do": ["called", "https://service.example/c.js"] },
+				{ "do": ["settled", "https://service.example/c.js"] }
+			]
+		},
+		{
+			"name": "a resource that isn't ready in 10 seconds has loaded, once, but still isn't ready",
+			"source": { "#": { "scripts": ["/s.js"] } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/s.js"] },
+				{ "do": ["load", "https://service.example/s.js"], "started": [["https://service.example/s.js", { "#": { "scripts": ["/s.js"] } }]] },
+				{ "do": ["called", "https://service.example/s.js"] },
+				{ "do": ["wait", 9900], "unready": [""] },
+				{ "do": ["wait", 200], "load": true, "unready": [""] },
+				{ "do": ["settled", "https://service.example/s.js"], "ready": { "https://service.example/s.js": [[]] }, "unready": [] }
 			]
 		}
 	]
