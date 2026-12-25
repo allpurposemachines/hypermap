@@ -18,7 +18,7 @@ significant, and runners must keep it.
 | `globals.json` | What a script realm's global object must have (the WinterTC Minimum Common Web API, the Hypermap interface and the provided APIs) and must not. |
 | `storage.json` | Storage requests from realms of a `scope` and what the user agent answers each, under a small `quota`. |
 | `scope.json` | Which scripts share storage, locks and channels, by the `resource` and `script` URLs of each realm. |
-| `lifecycle.json` | Which scripts a user agent loads, starts and stops as a tree changes (see below). |
+| `lifecycle.json` | Which scripts a user agent loads, starts and stops, and in what order, as a resource opens and its tree changes (see below). |
 | `follow.json` | Following a navigation relation type `rel` in a parsed resource: the path of the `control` a user agent uses, or null. |
 | `activation.json` | The request for activating `control` in a parsed resource, after `edits` (attribute changes) and `inputs` (value changes): `method`, `url`, `headers` and `body`, or null. |
 
@@ -37,6 +37,7 @@ protocol, with realms that the runner speaks for (`polyfill/test/lifecycle.test.
 | `["called", instance]` | The realm says the instance's `start()` has been called. |
 | `["ops", instance, ops]` | The realm sends operations from the instance's replica. |
 | `["client", op]` | The client makes a change, written as an operation with paths from the root. |
+| `["wait", ms]` | Time passes, on a clock that otherwise stands still. |
 
 The rest of the step is everything that happens as a result, with anything
 left out expected not to happen:

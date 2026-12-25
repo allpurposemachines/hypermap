@@ -76,6 +76,7 @@ class Resource {
 			called: () => this.#fromInstance(target, { type: 'started' }),
 			ops: () => this.#fromInstance(target, { type: 'ops', ops: detail }),
 			client: () => applyOp(this.#hypermap.root, target),
+			wait: () => vi.advanceTimersByTimeAsync(target),
 		};
 		await actions[action]();
 		await settle();

@@ -98,6 +98,25 @@ describe('running scripts', () => {
 		expect(realms.map((r) => r.scriptURL).sort()).toEqual([script('a'), script('b')]);
 	});
 
+	it('starts a script with what the scripts above it set up, however fast each loads', async () => {
+		const seen = [];
+		const { host } = setup(
+			{ '#': { scripts: ['/outer.js'] }, a: { '#': { scripts: ['/inner.js'] } } },
+			{
+				[script('outer')]: { start: async (h) => {
+					h.root.at('a').set('ready', 'before');
+					h.root.set('b', { '#': { scripts: ['/inner.js'] }, ready: 'added' });
+					await null;
+					h.root.at('a').at('ready').value = 'after';
+				} },
+				[script('inner')]: { start: (h) => seen.push(h.root.at('ready')?.value) },
+			},
+		);
+		await host.start();
+		await until(() => seen.length === 2);
+		expect(seen).toEqual(['before', 'added']);
+	});
+
 	it('runs scripts declared on lists and values', async () => {
 		const roots = [];
 		const { host } = setup(
@@ -202,7 +221,7 @@ describe('syncing with scripts', () => {
 		await host.start();
 		host.destroy();
 		await until(() => aborted.mock.calls.length === 1);
-		expect(realms.every((r) => r.destroyed)).toBe(true);
+		await until(() => realms.every((r) => r.destroyed));
 	});
 });
 

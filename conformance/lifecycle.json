@@ -133,6 +133,204 @@
 				},
 				{ "do": ["client", { "t": "set", "p": [], "k": "d", "n": [0, { "scripts": ["https://elsewhere.example/z.js"] }, []] }], "loading": ["https://elsewhere.example/z.js"] }
 			]
+		},
+		{
+			"name": "scripts load at once, and start from the root down, each once those above it have been called",
+			"source": { "#": { "scripts": ["/outer.js"] }, "a": { "b": { "#": { "scripts": ["/middle.js"] }, "c": { "#": { "scripts": ["/inner.js"] } } } } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/outer.js", "https://service.example/middle.js", "https://service.example/inner.js"] },
+				{ "do": ["load", "https://service.example/inner.js"] },
+				{ "do": ["load", "https://service.example/middle.js"] },
+				{ "do": ["load", "https://service.example/outer.js"], "started": [["https://service.example/outer.js", { "#": { "scripts": ["/outer.js"] }, "a": { "b": { "#": { "scripts": ["/middle.js"] }, "c": { "#": { "scripts": ["/inner.js"] } } } } }]] },
+				{ "do": ["called", "https://service.example/outer.js"], "started": [["https://service.example/middle.js", { "#": { "scripts": ["/middle.js"] }, "c": { "#": { "scripts": ["/inner.js"] } } }]] },
+				{ "do": ["called", "https://service.example/middle.js"], "started": [["https://service.example/inner.js", { "#": { "scripts": ["/inner.js"] } }]] }
+			]
+		},
+		{
+			"name": "scripts in separate branches don't wait for each other",
+			"source": { "a": { "#": { "scripts": ["/a.js"] }, "x": { "#": { "scripts": ["/x.js"] } } }, "b": { "#": { "scripts": ["/b.js"] }, "y": { "#": { "scripts": ["/y.js"] } } } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/a.js", "https://service.example/x.js", "https://service.example/b.js", "https://service.example/y.js"] },
+				{ "do": ["load", "https://service.example/x.js"] },
+				{ "do": ["load", "https://service.example/y.js"] },
+				{ "do": ["load", "https://service.example/b.js"], "started": [["https://service.example/b.js", { "#": { "scripts": ["/b.js"] }, "y": { "#": { "scripts": ["/y.js"] } } }]] },
+				{ "do": ["called", "https://service.example/b.js"], "started": [["https://service.example/y.js", { "#": { "scripts": ["/y.js"] } }]] },
+				{ "do": ["load", "https://service.example/a.js"], "started": [["https://service.example/a.js", { "#": { "scripts": ["/a.js"] }, "x": { "#": { "scripts": ["/x.js"] } } }]] },
+				{ "do": ["called", "https://service.example/a.js"], "started": [["https://service.example/x.js", { "#": { "scripts": ["/x.js"] } }]] }
+			]
+		},
+		{
+			"name": "instances of one script start in tree order",
+			"source": { "a": { "b": { "#": { "scripts": ["/s.js"] }, "n": 1 } }, "l": [{ "#": { "scripts": ["/s.js"] }, "n": 2 }, { "#": { "scripts": ["/s.js"] }, "n": 3 }], "c": { "#": { "scripts": ["/s.js"] }, "n": 4 } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/s.js"] },
+				{ "do": ["load", "https://service.example/s.js"], "started": [["https://service.example/s.js", { "#": { "scripts": ["/s.js"] }, "n": 1 }], ["https://service.example/s.js 2", { "#": { "scripts": ["/s.js"] }, "n": 2 }], ["https://service.example/s.js 3", { "#": { "scripts": ["/s.js"] }, "n": 3 }], ["https://service.example/s.js 4", { "#": { "scripts": ["/s.js"] }, "n": 4 }]] }
+			]
+		},
+		{
+			"name": "instances held up by a script above them start in tree order",
+			"source": { "#": { "scripts": ["/outer.js"] }, "l": [{ "#": { "scripts": ["/s.js"] }, "n": 1 }, { "#": { "scripts": ["/s.js"] }, "n": 2 }, { "#": { "scripts": ["/s.js"] }, "n": 3 }] },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/outer.js", "https://service.example/s.js"] },
+				{ "do": ["load", "https://service.example/s.js"] },
+				{ "do": ["load", "https://service.example/outer.js"], "started": [["https://service.example/outer.js", { "#": { "scripts": ["/outer.js"] }, "l": [{ "#": { "scripts": ["/s.js"] }, "n": 1 }, { "#": { "scripts": ["/s.js"] }, "n": 2 }, { "#": { "scripts": ["/s.js"] }, "n": 3 }] }]] },
+				{ "do": ["called", "https://service.example/outer.js"], "started": [["https://service.example/s.js", { "#": { "scripts": ["/s.js"] }, "n": 1 }], ["https://service.example/s.js 2", { "#": { "scripts": ["/s.js"] }, "n": 2 }], ["https://service.example/s.js 3", { "#": { "scripts": ["/s.js"] }, "n": 3 }]] }
+			]
+		},
+		{
+			"name": "scripts on one node don't wait for each other, and those below wait for all of them",
+			"source": { "#": { "scripts": ["/a.js", "/b.js"] }, "c": { "#": { "scripts": ["/inner.js"] } } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/a.js", "https://service.example/b.js", "https://service.example/inner.js"] },
+				{ "do": ["load", "https://service.example/inner.js"] },
+				{ "do": ["load", "https://service.example/b.js"], "started": [["https://service.example/b.js", { "#": { "scripts": ["/a.js", "/b.js"] }, "c": { "#": { "scripts": ["/inner.js"] } } }]] },
+				{ "do": ["called", "https://service.example/b.js"] },
+				{ "do": ["load", "https://service.example/a.js"], "started": [["https://service.example/a.js", { "#": { "scripts": ["/a.js", "/b.js"] }, "c": { "#": { "scripts": ["/inner.js"] } } }]] },
+				{ "do": ["called", "https://service.example/a.js"], "started": [["https://service.example/inner.js", { "#": { "scripts": ["/inner.js"] } }]] }
+			]
+		},
+		{
+			"name": "a script that fails to load doesn't hold up those below it",
+			"source": { "#": { "scripts": ["/outer.js"] }, "a": { "#": { "scripts": ["/inner.js"] } } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/outer.js", "https://service.example/inner.js"] },
+				{ "do": ["load", "https://service.example/inner.js"] },
+				{ "do": ["fail", "https://service.example/outer.js"], "started": [["https://service.example/inner.js", { "#": { "scripts": ["/inner.js"] } }]], "errors": ["TypeError"] }
+			]
+		},
+		{
+			"name": "what a script changes as it's called is there when those below it start",
+			"source": { "#": { "scripts": ["/outer.js"] }, "a": { "#": { "scripts": ["/inner.js"] } } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/outer.js", "https://service.example/inner.js"] },
+				{ "do": ["load", "https://service.example/inner.js"] },
+				{ "do": ["load", "https://service.example/outer.js"], "started": [["https://service.example/outer.js", { "#": { "scripts": ["/outer.js"] }, "a": { "#": { "scripts": ["/inner.js"] } } }]] },
+				{ "do": ["ops", "https://service.example/outer.js", [{ "t": "set", "p": ["a"], "k": "n", "n": [2, null, 1] }]] },
+				{ "do": ["called", "https://service.example/outer.js"], "started": [["https://service.example/inner.js", { "#": { "scripts": ["/inner.js"] }, "n": 1 }]] }
+			]
+		},
+		{
+			"name": "a script can remove, replace or add scripts below it before they start",
+			"source": { "#": { "scripts": ["/outer.js"] }, "a": { "#": { "scripts": ["/a.js"] } }, "b": { "#": { "scripts": ["/b.js"] } } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/outer.js", "https://service.example/a.js", "https://service.example/b.js"] },
+				{ "do": ["load", "https://service.example/a.js"] },
+				{ "do": ["load", "https://service.example/b.js"] },
+				{ "do": ["load", "https://service.example/outer.js"], "started": [["https://service.example/outer.js", { "#": { "scripts": ["/outer.js"] }, "a": { "#": { "scripts": ["/a.js"] } }, "b": { "#": { "scripts": ["/b.js"] } } }]] },
+				{ "do": ["ops", "https://service.example/outer.js", [{ "t": "delete", "p": [], "k": "a" }, { "t": "set", "p": [], "k": "b", "n": [0, { "scripts": ["/c.js"] }, []] }]], "loading": ["https://service.example/c.js"] },
+				{ "do": ["load", "https://service.example/c.js"] },
+				{ "do": ["called", "https://service.example/outer.js"], "started": [["https://service.example/c.js", { "#": { "scripts": ["/c.js"] } }]] }
+			]
+		},
+		{
+			"name": "a slow script holds up those below it for 5 seconds, counted from when nothing holds it up",
+			"source": { "#": { "scripts": ["/outer.js"] }, "a": { "#": { "scripts": ["/middle.js"] }, "b": { "#": { "scripts": ["/inner.js"] } } } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/outer.js", "https://service.example/middle.js", "https://service.example/inner.js"] },
+				{ "do": ["load", "https://service.example/inner.js"] },
+				{ "do": ["wait", 4900] },
+				{ "do": ["wait", 200] },
+				{ "do": ["wait", 4700] },
+				{ "do": ["wait", 300], "started": [["https://service.example/inner.js", { "#": { "scripts": ["/inner.js"] } }]] },
+				{ "do": ["load", "https://service.example/middle.js"], "started": [["https://service.example/middle.js", { "#": { "scripts": ["/middle.js"] }, "b": { "#": { "scripts": ["/inner.js"] } } }]] },
+				{ "do": ["load", "https://service.example/outer.js"], "started": [["https://service.example/outer.js", { "#": { "scripts": ["/outer.js"] }, "a": { "#": { "scripts": ["/middle.js"] }, "b": { "#": { "scripts": ["/inner.js"] } } } }]] }
+			]
+		},
+		{
+			"name": "a script that loads but isn't called in time stops holding up those below it",
+			"source": { "#": { "scripts": ["/outer.js"] }, "a": { "#": { "scripts": ["/inner.js"] } } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/outer.js", "https://service.example/inner.js"] },
+				{ "do": ["load", "https://service.example/inner.js"] },
+				{ "do": ["wait", 3000] },
+				{ "do": ["load", "https://service.example/outer.js"], "started": [["https://service.example/outer.js", { "#": { "scripts": ["/outer.js"] }, "a": { "#": { "scripts": ["/inner.js"] } } }]] },
+				{ "do": ["wait", 1900] },
+				{ "do": ["wait", 200], "started": [["https://service.example/inner.js", { "#": { "scripts": ["/inner.js"] } }]] },
+				{ "do": ["called", "https://service.example/outer.js"] }
+			]
+		},
+		{
+			"name": "removing a script that others wait for lets them start",
+			"source": { "#": { "scripts": ["/outer.js"] }, "a": { "#": { "scripts": ["/inner.js"] } } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/outer.js", "https://service.example/inner.js"] },
+				{ "do": ["load", "https://service.example/inner.js"] },
+				{ "do": ["client", { "t": "attr", "p": [], "name": "scripts", "remove": true }], "started": [["https://service.example/inner.js", { "#": { "scripts": ["/inner.js"] } }]] },
+				{ "do": ["load", "https://service.example/outer.js"] }
+			]
+		},
+		{
+			"name": "removing a branch before its scripts start stops them without starting any",
+			"source": { "a": { "#": { "scripts": ["/outer.js"] }, "a": { "#": { "scripts": ["/inner.js"] } } } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/outer.js", "https://service.example/inner.js"] },
+				{ "do": ["load", "https://service.example/inner.js"] },
+				{ "do": ["client", { "t": "delete", "p": [], "k": "a" }] },
+				{ "do": ["load", "https://service.example/outer.js"] },
+				{ "do": ["wait", 6000] }
+			]
+		},
+		{
+			"name": "a waiting script that moves waits for the scripts above it now",
+			"source": { "a": { "#": { "scripts": ["/outer.js"] }, "a": { "#": { "scripts": ["/inner.js"] } } }, "b": { "#": { "scripts": ["/other.js"] } } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/outer.js", "https://service.example/inner.js", "https://service.example/other.js"] },
+				{ "do": ["load", "https://service.example/inner.js"] },
+				{ "do": ["client", { "t": "move", "from": { "p": ["a"], "k": "a" }, "to": { "p": ["b"], "k": "a" }, "mode": "set" }] },
+				{ "do": ["load", "https://service.example/outer.js"], "started": [["https://service.example/outer.js", { "#": { "scripts": ["/outer.js"] } }]] },
+				{ "do": ["called", "https://service.example/outer.js"] },
+				{ "do": ["client", { "t": "move", "from": { "p": ["b"], "k": "a" }, "to": { "p": [], "k": "c" }, "mode": "set" }], "started": [["https://service.example/inner.js", { "#": { "scripts": ["/inner.js"] } }]] }
+			]
+		},
+		{
+			"name": "waiting scripts that change places don't wait for each other forever",
+			"source": { "#": { "scripts": ["/outer.js"] }, "a": { "#": { "scripts": ["/middle.js"] }, "b": { "#": { "scripts": ["/inner.js"] } } } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/outer.js", "https://service.example/middle.js", "https://service.example/inner.js"] },
+				{ "do": ["load", "https://service.example/inner.js"] },
+				{ "do": ["load", "https://service.example/middle.js"] },
+				{ "do": ["client", { "t": "move", "from": { "p": ["a"], "k": "b" }, "to": { "p": [], "k": "b" }, "mode": "set" }] },
+				{ "do": ["client", { "t": "move", "from": { "p": [], "k": "a" }, "to": { "p": ["b"], "k": "a" }, "mode": "set" }] },
+				{ "do": ["load", "https://service.example/outer.js"], "started": [["https://service.example/outer.js", { "#": { "scripts": ["/outer.js"] }, "b": { "#": { "scripts": ["/inner.js"] }, "a": { "#": { "scripts": ["/middle.js"] } } } }]] },
+				{ "do": ["called", "https://service.example/outer.js"], "started": [["https://service.example/inner.js", { "#": { "scripts": ["/inner.js"] }, "a": { "#": { "scripts": ["/middle.js"] } } }]] },
+				{ "do": ["called", "https://service.example/inner.js"], "started": [["https://service.example/middle.js", { "#": { "scripts": ["/middle.js"] } }]] }
+			]
+		},
+		{
+			"name": "a branch added to a running tree starts from its root down",
+			"source": { "a": 1 },
+			"steps": [
+				{ "do": ["open"], "loading": [] },
+				{ "do": ["client", { "t": "set", "p": [], "k": "b", "n": [0, { "scripts": ["/outer.js"] }, [["a", [0, { "scripts": ["/inner.js"] }, []]]]] }], "loading": ["https://service.example/outer.js", "https://service.example/inner.js"] },
+				{ "do": ["load", "https://service.example/inner.js"] },
+				{ "do": ["load", "https://service.example/outer.js"], "started": [["https://service.example/outer.js", { "#": { "scripts": ["/outer.js"] }, "a": { "#": { "scripts": ["/inner.js"] } } }]] },
+				{ "do": ["called", "https://service.example/outer.js"], "started": [["https://service.example/inner.js", { "#": { "scripts": ["/inner.js"] } }]] }
+			]
+		},
+		{
+			"name": "adding a script to a node leaves the scripts on and below it running, and removing one leaves the others",
+			"source": { "#": { "scripts": ["/outer.js"] }, "a": { "#": { "scripts": ["/inner.js"] } } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/outer.js", "https://service.example/inner.js"] },
+				{ "do": ["load", "https://service.example/outer.js"], "started": [["https://service.example/outer.js", { "#": { "scripts": ["/outer.js"] }, "a": { "#": { "scripts": ["/inner.js"] } } }]] },
+				{ "do": ["called", "https://service.example/outer.js"] },
+				{ "do": ["load", "https://service.example/inner.js"], "started": [["https://service.example/inner.js", { "#": { "scripts": ["/inner.js"] } }]] },
+				{ "do": ["called", "https://service.example/inner.js"] },
+				{ "do": ["client", { "t": "attr", "p": [], "name": "scripts", "v": ["/outer.js", "/new.js"] }], "loading": ["https://service.example/new.js"] },
+				{ "do": ["load", "https://service.example/new.js"], "started": [["https://service.example/new.js", { "#": { "scripts": ["/outer.js", "/new.js"] }, "a": { "#": { "scripts": ["/inner.js"] } } }]] },
+				{ "do": ["called", "https://service.example/new.js"] },
+				{ "do": ["client", { "t": "attr", "p": [], "name": "scripts", "v": ["/new.js"] }], "stopped": ["https://service.example/outer.js"] }
+			]
+		},
+		{
+			"name": "replacing a node stops its scripts and starts the new node's, even if they're the same",
+			"source": { "a": { "#": { "scripts": ["/s.js"] }, "n": 1 } },
+			"steps": [
+				{ "do": ["open"], "loading": ["https://service.example/s.js"] },
+				{ "do": ["load", "https://service.example/s.js"], "started": [["https://service.example/s.js", { "#": { "scripts": ["/s.js"] }, "n": 1 }]] },
+				{ "do": ["called", "https://service.example/s.js"] },
+				{ "do": ["client", { "t": "set", "p": [], "k": "a", "n": [0, { "scripts": ["/s.js"] }, [["n", [2, null, 2]]]] }], "stopped": ["https://service.example/s.js"], "started": [["https://service.example/s.js 2", { "#": { "scripts": ["/s.js"] }, "n": 2 }]] }
+			]
 		}
 	]
 }

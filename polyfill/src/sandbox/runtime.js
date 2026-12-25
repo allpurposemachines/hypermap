@@ -117,6 +117,9 @@ export class SandboxRuntime {
 		} catch (error) {
 			this.#report(id, error);
 		}
+		// What it has set up so far goes first, for the scripts below it, which
+		// the user agent starts now.
+		replica.flush();
 		this.#post({ type: 'started', id });
 	}
 

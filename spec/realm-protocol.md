@@ -81,12 +81,17 @@ Errors are `{ name, message }`. The realm turns `TypeError`, `RangeError` and
 | `act-result` | `actId`, `ok`, `value` or `error` | The outcome of an `act`. |
 | `stop` | `id` | Stop an instance: its replica is closed and its `signal` aborts. |
 
+The user agent sends `start` when the script has loaded and nothing on the
+node's ancestors holds it up (see "Start Order" in the spec). The cases in
+`conformance/lifecycle.json` pin this down. An instance that stops before
+then is never mentioned to the realm.
+
 ### From the realm
 
 | `type` | Members | Meaning |
 |---|---|---|
 | `loaded` | `error`? | The script was imported and exports a `start` function, or it failed. |
-| `started` | `id` | `start()` has been called. Errors it throws or rejects with are reported separately. |
+| `started` | `id` | `start()` has returned or thrown. The realm sends any `ops` for changes it made first, so that the scripts below, which wait for this, start with them. Errors it throws or rejects with are reported separately. |
 | `ops` | `id`, `ops` | Operations from the instance's replica, in order. |
 | `act` | `id`, `actId`, `action`, `path`, `value` or `data` | The script called `input()` (`action: 'input'`, with `value`) or `use()` (`action: 'use'`, with `data`). |
 | `event-result` | `eventId`, `canceled` | Whether the script canceled the event. |

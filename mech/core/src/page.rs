@@ -8,13 +8,13 @@
 //! on the page's event loop: borrows of the state never cross an await.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use serde_json::{Value, json};
 use tokio::sync::{oneshot, watch};
 use url::Url;
@@ -41,6 +41,8 @@ pub struct PageOptions {
 	pub activation_timeout: Duration,
 	/// How long a realm gets to run abort handlers before it's destroyed.
 	pub stop_grace: Duration,
+	/// How long a script holds up those below it before it's been called.
+	pub start_timeout: Duration,
 	/// Locks, broadcast channels and storage for scripts; pages sharing them
 	/// share them by scope (see scope_of).
 	pub services: Rc<Services>,
@@ -52,6 +54,7 @@ impl Default for PageOptions {
 			event_timeout: Duration::from_secs(5),
 			activation_timeout: Duration::from_secs(5),
 			stop_grace: Duration::from_secs(1),
+			start_timeout: Duration::from_secs(5),
 			services: Rc::new(Services::default()),
 		}
 	}
@@ -62,10 +65,9 @@ struct Realm {
 	handle: Option<RealmHandle>,
 	instances: HashSet<u64>,
 	stopping: HashSet<u64>,
-	starting: usize,
-	retired: bool,
-	/// None while loading, then whether the script loaded.
-	loaded: watch::Sender<Option<std::result::Result<(), Error>>>,
+	/// Instances waiting for the script to load, in order.
+	loading: Vec<u64>,
+	loaded: bool,
 	/// Its locks and channels, released when it's dropped.
 	services: ServiceClient,
 }
@@ -76,14 +78,23 @@ struct Activation {
 	serial: u64,
 }
 
+/// An instance is started once its script has loaded and the scripts on the
+/// nodes above its own have been called, so that they can set up what it
+/// starts with. Until then it holds up the instances below it, which wait for
+/// the nearest that does.
 struct Instance {
 	node: NodeId,
 	url: Url,
+	/// Once the script has loaded.
 	realm: Option<u64>,
-	stopped: bool,
+	started: bool,
 	outbox: Vec<Value>,
 	activation: Option<Activation>,
-	started: Option<oneshot::Sender<()>>,
+	/// Resolved once it stops holding up those below it.
+	holding: Option<oneshot::Sender<()>>,
+	timed: bool,
+	waiting_for: Option<u64>,
+	waiting: IndexSet<u64>,
 }
 
 struct PendingEvent {
@@ -104,6 +115,8 @@ struct State {
 	reconcile: Reconcile,
 	/// Scripts that scripts declared but weren't allowed to.
 	refused: HashMap<NodeId, HashSet<Url>>,
+	/// Instances to look at again, which may now be able to start.
+	queue: VecDeque<u64>,
 }
 
 pub struct Page {
@@ -175,6 +188,7 @@ impl Page {
 				next_id: 0,
 				reconcile: Reconcile::default(),
 				refused: HashMap::new(),
+				queue: VecDeque::new(),
 			}),
 			activate: RefCell::new(None),
 			on_error: RefCell::new(None),
@@ -409,13 +423,14 @@ impl Page {
 
 	// -- Scripts ---------------------------------------------------------------
 
-	/// Starts the scripts in the tree; resolves once they have all started or
-	/// failed.
+	/// Starts the scripts in the tree; resolves once they have all been
+	/// called, or failed, or taken too long.
 	pub async fn start_scripts(&self) {
 		let root = self.with_tree(|tree| tree.root());
-		let starts = self.starts_in(root);
-		for start in starts {
-			let _ = start.await;
+		let called = self.start_in(root);
+		self.advance_queued();
+		for called in called {
+			let _ = called.await;
 		}
 		self.started.send_replace(true);
 	}
@@ -425,72 +440,137 @@ impl Page {
 		let _ = self.started.subscribe().wait_for(|started| *started).await;
 	}
 
-	/// Starts instances for every script declared in a subtree that isn't
-	/// running yet, returning when each has started.
-	fn starts_in(&self, root: NodeId) -> Vec<oneshot::Receiver<()>> {
+	/// Makes an instance of every script declared in a subtree that has none,
+	/// and queues it, with any there whose place in the tree may have
+	/// changed. Returns when each new one has stopped holding up others.
+	fn start_in(&self, root: NodeId) -> Vec<oneshot::Receiver<()>> {
 		let wanted: Vec<(NodeId, Url)> = {
-			let state = self.state.borrow();
-			state
-				.tree
-				.descendants(root)
-				.into_iter()
-				.flat_map(|node| declared_scripts(&state.tree, node, &self.url).into_iter().map(move |url| (node, url)))
-				.filter(|(node, url)| !state.by_node.get(node).is_some_and(|urls| urls.contains_key(url)))
-				.filter(|(node, url)| !state.refused.get(node).is_some_and(|urls| urls.contains(url)))
-				.collect()
+			let mut state = self.state.borrow_mut();
+			let state = &mut *state;
+			let mut wanted = vec![];
+			for node in state.tree.descendants(root) {
+				let existing = state.by_node.get(&node);
+				for id in existing.into_iter().flat_map(IndexMap::values) {
+					state.queue.push_back(*id);
+					state.queue.extend(&state.instances[id].waiting);
+				}
+				wanted.extend(
+					declared_scripts(&state.tree, node, &self.url)
+						.into_iter()
+						.filter(|url| !existing.is_some_and(|urls| urls.contains_key(url)))
+						.filter(|url| !state.refused.get(&node).is_some_and(|urls| urls.contains(url)))
+						.map(|url| (node, url)),
+				);
+			}
+			wanted
 		};
-		wanted.into_iter().map(|(node, url)| self.start_instance(node, url)).collect()
+		wanted.into_iter().map(|(node, url)| self.create_instance(node, url)).collect()
 	}
 
-	fn start_instance(&self, node: NodeId, url: Url) -> oneshot::Receiver<()> {
-		let (started, done) = oneshot::channel();
+	fn create_instance(&self, node: NodeId, url: Url) -> oneshot::Receiver<()> {
+		let (holding, called) = oneshot::channel();
 		let id = {
 			let mut state = self.state.borrow_mut();
 			let id = state.next_id;
 			state.next_id += 1;
-			state.instances.insert(id, Instance { node, url: url.clone(), realm: None, stopped: false, outbox: vec![], activation: None, started: Some(started) });
+			let instance = Instance {
+				node,
+				url: url.clone(),
+				realm: None,
+				started: false,
+				outbox: vec![],
+				activation: None,
+				holding: Some(holding),
+				timed: false,
+				waiting_for: None,
+				waiting: IndexSet::new(),
+			};
+			state.instances.insert(id, instance);
 			state.by_node.entry(node).or_default().insert(url.clone(), id);
+			state.queue.push_back(id);
 			id
 		};
-		let page = self.rc();
-		tokio::task::spawn_local(async move {
-			// On success, the realm's started message resolves it.
-			if let Err(error) = page.run_instance(id, url).await {
-				page.report(error);
-				page.stop(id);
+		match self.realm(&url) {
+			Ok(realm) => {
+				let mut state = self.state.borrow_mut();
+				let state = &mut *state;
+				let r = state.realms.get_mut(&realm).unwrap();
+				if r.loaded {
+					r.instances.insert(id);
+					state.instances.get_mut(&id).unwrap().realm = Some(realm);
+				} else {
+					r.loading.push(id);
+				}
 			}
-		});
-		done
+			Err(error) => self.fail(id, error),
+		}
+		called
 	}
 
-	async fn run_instance(&self, id: u64, url: Url) -> Result<()> {
-		let realm = self.realm(&url)?;
-		if let Some(r) = self.state.borrow_mut().realms.get_mut(&realm) {
-			r.starting += 1;
+	/// Stops an instance whose script couldn't load.
+	fn fail(&self, id: u64, error: Error) {
+		if self.state.borrow().instances.contains_key(&id) {
+			self.stop(id);
+			self.report(error);
 		}
-		let mut loaded = self.state.borrow().realms[&realm].loaded.subscribe();
-		let outcome = loaded.wait_for(Option::is_some).await.map(|value| value.clone().unwrap()).unwrap_or_else(|_| Err(inactive()));
-		if let Some(r) = self.state.borrow_mut().realms.get_mut(&realm) {
-			r.starting -= 1;
+	}
+
+	/// Looks at the queued instances. The tree's changes have to have been
+	/// reconciled.
+	fn advance_queued(&self) {
+		loop {
+			let Some(id) = self.state.borrow_mut().queue.pop_front() else { return };
+			self.advance(id);
 		}
-		outcome?;
-		let stopped = self.state.borrow().instances.get(&id).is_none_or(|i| i.stopped);
-		if stopped {
-			// Stopped while the realm was loading: it may now be unused.
-			self.retire(realm, None);
-			return Ok(());
+	}
+
+	/// Starts an instance if it can be, or finds what it's waiting for.
+	fn advance(&self, id: u64) {
+		let mut state = self.state.borrow_mut();
+		let state = &mut *state;
+		let Some(instance) = state.instances.get(&id).filter(|instance| !instance.started) else { return };
+		if let Some(before) = instance.waiting_for {
+			state.instances.get_mut(&before).map(|before| before.waiting.shift_remove(&id));
 		}
-		let message = {
-			let mut state = self.state.borrow_mut();
-			let state = &mut *state;
-			let instance = state.instances.get_mut(&id).unwrap();
-			instance.realm = Some(realm);
-			let snapshot = state.tree.encode(instance.node);
-			state.realms.get_mut(&realm).unwrap().instances.insert(id);
-			json!({ "type": "start", "id": id, "snapshot": snapshot, "url": self.url.as_str() })
-		};
-		self.send(realm, message);
-		Ok(())
+		let node = state.instances[&id].node;
+		let holding = state.holding(node);
+		if let Some(above) = holding {
+			state.instances.get_mut(&above).unwrap().waiting.insert(id);
+		}
+		let instance = state.instances.get_mut(&id).unwrap();
+		instance.waiting_for = holding;
+		if holding.is_some() {
+			return;
+		}
+		if instance.holding.is_some() && !instance.timed {
+			instance.timed = true;
+			let page = self.this.clone();
+			let timeout = self.options.start_timeout;
+			tokio::task::spawn_local(async move {
+				tokio::time::sleep(timeout).await;
+				if let Some(page) = page.upgrade() {
+					page.release(id);
+					page.advance_queued();
+				}
+			});
+		}
+		if let Some(handle) = instance.realm.and_then(|realm| state.realms.get(&realm)).and_then(|realm| realm.handle.as_ref()) {
+			instance.started = true;
+			handle.send(json!({ "type": "start", "id": id, "snapshot": state.tree.encode(node), "url": self.url.as_str() }));
+		}
+	}
+
+	/// Lets the instances below this one go ahead: it has been called or
+	/// stopped, or has taken too long.
+	fn release(&self, id: u64) {
+		let mut state = self.state.borrow_mut();
+		let state = &mut *state;
+		if let Some(instance) = state.instances.get_mut(&id)
+			&& let Some(holding) = instance.holding.take()
+		{
+			let _ = holding.send(());
+			state.queue.extend(&instance.waiting);
+		}
 	}
 
 	/// The realm for a script URL, creating it if there's none.
@@ -513,10 +593,9 @@ impl Page {
 			let mut state = self.state.borrow_mut();
 			let id = state.next_id;
 			state.next_id += 1;
-			let (loaded, _) = watch::channel(None);
 			state.realms.insert(
 				id,
-				Realm { url: url.clone(), handle: Some(handle), instances: HashSet::new(), stopping: HashSet::new(), starting: 0, retired: false, loaded, services },
+				Realm { url: url.clone(), handle: Some(handle), instances: HashSet::new(), stopping: HashSet::new(), loading: vec![], loaded: false, services },
 			);
 			state.realm_by_url.insert(url.clone(), id);
 			id
@@ -530,10 +609,7 @@ impl Page {
 			// The realm ended. If it never loaded, its scripts fail, rather
 			// than wait for it forever.
 			let Some(page) = page.upgrade() else { return };
-			let loading = page.state.borrow().realms.get(&id).is_some_and(|r| r.loaded.borrow().is_none());
-			if loading {
-				page.receive(id, json!({ "type": "loaded", "error": { "name": "Error", "message": "The script's realm ended before it loaded" } }));
-			}
+			page.receive(id, json!({ "type": "loaded", "error": { "name": "Error", "message": "The script's realm ended before it loaded" } }));
 		});
 		Ok(id)
 	}
@@ -553,37 +629,16 @@ impl Page {
 		}
 		let Some(kind) = message.get("type").and_then(Value::as_str) else { return };
 		let id = message.get("id").and_then(Value::as_u64);
-		let instance = id.filter(|id| self.state.borrow().instances.get(id).is_some_and(|i| i.realm == Some(realm) && !i.stopped));
+		let instance = id.filter(|id| self.state.borrow().instances.get(id).is_some_and(|i| i.realm == Some(realm) && i.started));
 		match kind {
 			"loaded" => {
 				let error = message.get("error").filter(|e| !e.is_null()).map(|e| self.error_from(realm, e));
-				let state = self.state.borrow();
-				if let Some(r) = state.realms.get(&realm) {
-					let failed = error.is_some();
-					r.loaded.send_replace(Some(error.map_or(Ok(()), Err)));
-					drop(state);
-					if failed {
-						// A script that can't load leaves nothing to keep.
-						let mut state = self.state.borrow_mut();
-						if let Some(r) = state.realms.get_mut(&realm) {
-							r.retired = true;
-							let url = r.url.clone();
-							if let Some(handle) = r.handle.take() {
-								handle.destroy();
-							}
-							state.realms.remove(&realm);
-							if state.realm_by_url.get(&url) == Some(&realm) {
-								state.realm_by_url.remove(&url);
-							}
-						}
-					}
-				}
+				self.loaded(realm, error);
 			}
 			"started" => {
-				if let Some(id) = instance
-					&& let Some(started) = self.state.borrow_mut().instances.get_mut(&id).and_then(|i| i.started.take())
-				{
-					let _ = started.send(());
+				if let Some(id) = instance {
+					self.release(id);
+					self.advance_queued();
 				}
 			}
 			"stopped" => self.retire(realm, id),
@@ -622,6 +677,35 @@ impl Page {
 			}
 			_ => {}
 		}
+	}
+
+	/// A realm's script has loaded, or failed to: it's only told once.
+	fn loaded(&self, realm: u64, error: Option<Error>) {
+		let loading = {
+			let mut state = self.state.borrow_mut();
+			let state = &mut *state;
+			let Some(r) = state.realms.get_mut(&realm).filter(|r| !r.loaded) else { return };
+			r.loaded = true;
+			let loading = std::mem::take(&mut r.loading);
+			if error.is_none() {
+				for id in &loading {
+					if let Some(instance) = state.instances.get_mut(id) {
+						instance.realm = Some(realm);
+						r.instances.insert(*id);
+						state.queue.push_back(*id);
+					}
+				}
+			}
+			loading
+		};
+		// If it failed, or they've all stopped since, it's not needed.
+		self.retire(realm, None);
+		if let Some(error) = error {
+			for id in loading {
+				self.fail(id, error.clone());
+			}
+		}
+		self.advance_queued();
 	}
 
 	fn error_from(&self, realm: u64, error: &Value) -> Error {
@@ -668,7 +752,7 @@ impl Page {
 			return;
 		}
 		for (id, instance) in state.instances.iter_mut() {
-			if Some(*id) == origin || instance.stopped || instance.realm.is_none() {
+			if Some(*id) == origin || !instance.started {
 				continue;
 			}
 			for op in ops_for(&state.tree, &changes, instance.node) {
@@ -704,12 +788,9 @@ impl Page {
 			let state = &mut *state;
 			let check = std::mem::take(&mut state.reconcile);
 			state.refused.retain(|node, _| state.tree.is_attached(*node));
-			let gone: Vec<u64> = state
-				.instances
-				.iter()
-				.filter(|(_, instance)| !instance.stopped && !state.tree.is_attached(instance.node))
-				.map(|(id, _)| *id)
-				.collect();
+			let mut gone: Vec<u64> =
+				state.instances.iter().filter(|(_, instance)| !state.tree.is_attached(instance.node)).map(|(id, _)| *id).collect();
+			gone.sort_unstable();
 			(gone, check)
 		};
 		for id in gone {
@@ -726,44 +807,47 @@ impl Page {
 					self.stop(id);
 				}
 			}
-			drop(self.starts_in(node));
+			drop(self.start_in(node));
 		}
 		for node in check.added {
 			if self.with_tree(|tree| tree.is_attached(node)) {
-				drop(self.starts_in(node));
+				drop(self.start_in(node));
 			}
 		}
+		self.advance_queued();
 		for error in check.errors {
 			self.report(error);
 		}
 	}
 
+	/// Stops an instance, whether or not it has started. Those waiting for it
+	/// are queued.
 	fn stop(&self, id: u64) {
-		let realm = {
+		self.release(id);
+		let (realm, started) = {
 			let mut state = self.state.borrow_mut();
-			let Some(instance) = state.instances.get_mut(&id) else { return };
-			if instance.stopped {
-				return;
+			let state = &mut *state;
+			let Some(instance) = state.instances.remove(&id) else { return };
+			if let Some(above) = instance.waiting_for.and_then(|above| state.instances.get_mut(&above)) {
+				above.waiting.shift_remove(&id);
 			}
-			instance.stopped = true;
-			let (node, url, realm) = (instance.node, instance.url.clone(), instance.realm);
-			if let Some(started) = instance.started.take() {
-				let _ = started.send(());
-			}
-			state.instances.remove(&id);
-			if let Some(urls) = state.by_node.get_mut(&node) {
-				urls.shift_remove(&url);
+			if let Some(urls) = state.by_node.get_mut(&instance.node) {
+				urls.shift_remove(&instance.url);
 				if urls.is_empty() {
-					state.by_node.remove(&node);
+					state.by_node.remove(&instance.node);
 				}
 			}
-			if let Some(realm) = realm.and_then(|r| state.realms.get_mut(&r)) {
+			if let Some(realm) = instance.realm.and_then(|r| state.realms.get_mut(&r)) {
 				realm.instances.remove(&id);
-				realm.stopping.insert(id);
+				if instance.started {
+					realm.stopping.insert(id);
+				}
 			}
-			realm
+			(instance.realm, instance.started)
 		};
-		if let Some(realm) = realm {
+		if let Some(realm) = realm.filter(|_| !started) {
+			self.retire(realm, None);
+		} else if let Some(realm) = realm {
 			self.send(realm, json!({ "type": "stop", "id": id }));
 			let page = self.this.clone();
 			let grace = self.options.stop_grace;
@@ -784,10 +868,9 @@ impl Page {
 		if let Some(id) = id {
 			r.stopping.remove(&id);
 		}
-		if !r.instances.is_empty() || !r.stopping.is_empty() || r.starting > 0 || r.retired || r.loaded.borrow().is_none() {
+		if !r.loaded || !r.instances.is_empty() || !r.stopping.is_empty() {
 			return;
 		}
-		r.retired = true;
 		let url = r.url.clone();
 		if let Some(handle) = r.handle.take() {
 			handle.destroy();
@@ -804,6 +887,7 @@ impl Page {
 		state.discarded = true;
 		state.instances.clear();
 		state.by_node.clear();
+		state.queue.clear();
 		for (_, mut realm) in state.realms.drain() {
 			if let Some(handle) = realm.handle.take() {
 				handle.destroy();
@@ -832,7 +916,7 @@ impl Page {
 			while let Some(at) = current {
 				for id in state.by_node.get(&at).map(|m| m.values().copied().collect::<Vec<_>>()).unwrap_or_default() {
 					let instance = state.instances.get_mut(&id).unwrap();
-					if instance.realm.is_some() && !instance.stopped {
+					if instance.started {
 						if activation {
 							instance.activation = Some(Activation { until: Instant::now() + self.options.activation_timeout, serial });
 						}
@@ -918,7 +1002,7 @@ impl Page {
 	async fn act_result(&self, id: u64, message: &Value) -> Result<Value> {
 		let node = {
 			let state = self.state.borrow();
-			let instance = state.instances.get(&id).filter(|i| !i.stopped && state.tree.is_attached(i.node));
+			let instance = state.instances.get(&id).filter(|i| state.tree.is_attached(i.node));
 			instance.map(|i| i.node).ok_or_else(|| Error::invalid_state("This script has stopped"))?
 		};
 		// Paths are relative to the script's node, and must be valid JSON
@@ -950,6 +1034,19 @@ struct Reconcile {
 }
 
 impl State {
+	/// The nearest instance above a node that holds up those below it.
+	fn holding(&self, node: NodeId) -> Option<u64> {
+		let mut above = self.tree.parent(node);
+		while let Some(node) = above {
+			let holding = self.by_node.get(&node).into_iter().flat_map(IndexMap::values).find(|id| self.instances[*id].holding.is_some());
+			if holding.is_some() {
+				return holding.copied();
+			}
+			above = self.tree.parent(node);
+		}
+		None
+	}
+
 	/// Applies an operation for a script, or for the client if it's None, and
 	/// decides which of the scripts it adds may run.
 	fn apply(&mut self, resource: &Url, script: Option<&Url>, root: NodeId, op: &Value) -> Result<()> {

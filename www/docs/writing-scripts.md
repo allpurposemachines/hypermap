@@ -66,6 +66,26 @@ export const start = (hypermap, { signal }) => {
 The function can be `async`, and modules can import other modules, such as
 packages from a CDN, as long as they don't need the HTML DOM.
 
+### Scripts inside scripts
+
+A script sees the nodes below its own, including those with scripts of their
+own. Scripts load in parallel but start from the outside in, so an outer
+script can prepare what's inside it first:
+
+```javascript
+export const start = async (hypermap) => {
+  hypermap.root.at('chart').set('currency', 'EUR'); // chart's script starts with this
+  const rates = await fetch(new URL('rates', hypermap.url)); // by now, it may have started
+};
+```
+
+Inner scripts wait until every script above them has been called: until
+`start` returns, or first awaits something. They don't wait for its promise.
+A script that's slow to load holds up those inside it for up to 5 seconds.
+
+When the tree changes, scripts follow: adding a node starts its scripts,
+removing or replacing it stops them, and moving it leaves them running.
+
 ## The tree
 
 Scripts use the same interface as pages using the
