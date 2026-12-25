@@ -158,6 +158,31 @@ describe('replica sync', () => {
 		expect(records).toEqual(['b']);
 	});
 
+	it('refuses a move that can\'t be made without any other replica noticing', () => {
+		for (const move of [
+			{ from: { p: ['inner'], k: 'v' }, to: { p: ['inner', 'l'], k: 0 }, mode: 'insert' },
+			{ from: { p: ['inner'], k: 'v' }, to: { p: ['inner'], k: '#' }, mode: 'set' },
+			{ from: { p: ['inner'], k: 'v' }, to: { p: ['list'], k: 4 }, mode: 'insert' },
+			{ from: { p: ['list'], k: 0 }, to: { p: ['list'], k: 3 }, mode: 'insert' },
+			{ from: { p: ['list'], k: 0 }, to: { p: ['list'], k: 2 }, mode: 'replace' },
+			{ from: { p: ['list'], k: 1 }, to: { p: ['list', 2], k: 'x' }, mode: 'set' },
+			{ from: { p: ['inner'], k: 'v' }, to: { p: ['inner', 'v'], k: 'x' }, mode: 'set' },
+			{ from: { p: ['list'], k: 0 }, to: { p: ['list'], k: -1 }, mode: 'insert' },
+			{ from: { p: ['list'], k: 0 }, to: { p: ['list'], k: 0 }, mode: 'other' },
+		]) {
+			const root = HypermapNode.from({ inner: { v: 0, l: 'no longer a list' }, list: [1, 2, {}] });
+			const before = encode(root);
+			const mover = connect(root);
+			const other = connect(root);
+			mover.upstream.receive([{ t: 'move', ...move }]);
+			mover.upstream.flush();
+			other.upstream.flush();
+			expect(mover.toReplica).toEqual([[{ t: 'nack' }]]);
+			expect(other.toReplica).toEqual([]);
+			expect(encode(root)).toEqual(before);
+		}
+	});
+
 	it('refuses malformed and out-of-scope operations from a replica', () => {
 		const root = HypermapNode.from({ v: 1 });
 		const sent = [];
