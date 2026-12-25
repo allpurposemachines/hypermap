@@ -54,16 +54,38 @@ const expectList = (node) => {
 	return node;
 };
 
-// Removes the child at key, returning a function that puts it back.
-const take = (parent, key) => {
-	const node = childAt(parent, key);
-	if (parent instanceof HypermapMap) {
-		const position = [...parent.keys()].indexOf(key);
-		parent.delete(key);
-		return [node, () => mapInsertAt(parent, key, node, position)];
+// Finds where a move leads, which was taken after the node's removal, and
+// checks that it can go there. This is before anything changes, because every
+// other replica of the tree would see a move that was tried and undone.
+const destinationOf = (root, { from, to, mode }) => {
+	const source = resolve(root, from.p);
+	const moved = childAt(source, from.k);
+	const isList = source instanceof HypermapList;
+	if (!isTokenList(to.p)) {
+		throw malformed();
 	}
-	parent.delete(key);
-	return [node, () => parent.insert(key, node)];
+	let parent = root;
+	for (const token of to.p) {
+		const shifted = parent === source && isList && Number.isInteger(token) && token >= from.k;
+		parent = childAt(parent, shifted ? token + 1 : token);
+		if (parent === moved) {
+			throw new RangeError('A node can\'t be moved into itself');
+		}
+	}
+	if (mode === 'set') {
+		if (typeof to.k !== 'string' || to.k === '#') {
+			throw malformed();
+		}
+		expectMap(parent);
+	} else if (mode === 'insert' || mode === 'replace') {
+		const size = expectList(parent).size - (parent === source ? 1 : 0);
+		if (!Number.isInteger(to.k) || to.k < 0 || to.k > size || (mode === 'replace' && to.k === size)) {
+			throw new RangeError(`Index ${String(to.k)} is out of range`);
+		}
+	} else {
+		throw malformed();
+	}
+	return { source, moved, parent };
 };
 
 const place = (parent, mode, key, node) => {
@@ -125,15 +147,9 @@ export const applyOp = (root, op, node = null) => {
 			if (!op.from || !op.to) {
 				throw malformed();
 			}
-			const [moved, restore] = take(resolve(root, op.from.p), op.from.k);
-			try {
-				// The destination path was taken after the removal.
-				place(resolve(root, op.to.p), op.mode, op.to.k, moved);
-			} catch (error) {
-				restore();
-				throw error;
-			}
-			return;
+			const { source, moved, parent } = destinationOf(root, op);
+			source.delete(op.from.k);
+			return place(parent, op.mode, op.to.k, moved);
 		}
 		default:
 			throw malformed();
