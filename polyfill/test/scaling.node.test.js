@@ -1,7 +1,8 @@
 // Scaling tests: work that should be linear must not turn quadratic. Each
 // case is timed at n and 4n; linear work takes about 4 times as long, and
-// quadratic about 16. Timing is noisy, so the bound is generous and the
-// best of several runs is used.
+// quadratic about 16. Timing is noisy, so the bound is generous, the best of
+// several runs is used, and a case that fails is tried again: other test
+// projects run at the same time, but quadratic work fails every time.
 import { describe, expect, it } from 'vitest';
 import { Hypermap, HypermapList, HypermapNode } from '../src/index.js';
 import { Upstream } from '../src/sync.js';
@@ -22,7 +23,7 @@ const expectLinear = (make, n = 5000) => {
 	expect(large / Math.max(small, 0.05)).toBeLessThan(10);
 };
 
-describe('scaling', () => {
+describe('scaling', { timeout: 60_000, retry: 2 }, () => {
 	it('appending to a list', () => {
 		expectLinear((n) => () => {
 			const list = new HypermapList();
