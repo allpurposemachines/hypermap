@@ -544,6 +544,8 @@ interface HypermapNode : EventTarget {
   readonly attribute (DOMString or unsigned long)? key;
   readonly attribute DOMString path;
 
+  readonly attribute boolean ready;
+
   readonly attribute object attributes;
   boolean hasAttribute(DOMString name);
   any getAttribute(DOMString name);
@@ -588,6 +590,11 @@ interface HypermapNode : EventTarget {
     `children` or `capability`, or if <var>name</var> is a member this
     specification defines and <var>value</var> is not valid for it.
   </dd>
+
+  <dt><code><var>node</var>.ready</code></dt>
+  <dd>Whether the scripts on the node and below it have all settled. When it
+  becomes true, the node gets a <a>ready event</a>. See
+  [[#readiness]].</dd>
 
   <dt><code><var>node</var>.toJSON()</code></dt>
   <dd>Returns the node's <a>view</a>. It is what <code>JSON.stringify()</code>
@@ -1014,6 +1021,13 @@ Input events mean that the client changed a value. Changes made by scripts,
 such as setting {{HypermapValue/value}}, don't fire them; observers see both
 (see [[#observation]]).
 
+<h3 id="ready-events">Ready Events</h3>
+
+A <dfn export>ready event</dfn> is an {{Event}} named `ready`, fired at a node
+when its {{HypermapNode/ready}} becomes true: once the scripts on it and below
+it have settled (see [[#readiness]]). It doesn't bubble, since the nodes above
+it have their own, and isn't cancelable.
+
 <h2 id="observation">Observation</h2>
 
 Changes to a tree are observed with a {{HypermapMutationObserver}}, which
@@ -1400,7 +1414,7 @@ until every instance on the <a>ancestors</a> of its node has been
     or
 * its script failed to load, or it was stopped; or
 * 5 seconds have passed since nothing held it up: since every instance on its
-    own node's ancestors had been called.
+    own node's ancestors had been <a>called</a>.
 
 What counts are the ancestors a node has now: an instance that hasn't started
 when its node moves waits for the scripts above its new place. Instances on
@@ -1433,6 +1447,67 @@ holding up everything below it. Its script still starts when it arrives, and
 finds the scripts below already running.
 </div>
 
+<h4 id="readiness">Readiness</h4>
+
+An instance has <dfn lt="settled|settle|settles">settled</dfn> when what its
+`start` function returned has settled, whether it was fulfilled or rejected,
+and the changes made by then are in the user agent's tree. One that returned
+no promise settles as it's <a>called</a>. An instance also counts as settled once its
+script has failed to load or it has been stopped.
+
+A node is <dfn for="HypermapNode">ready</dfn> once every instance on it has
+<a>settled</a> and every one of its children is ready, and it then stays ready. So
+nodes become ready from the leaves up, and one with no scripts on it or below
+it always is. In detail:
+
+* A <dfn>new branch</dfn> is the resource's whole tree when it's committed,
+    or any node added later, other than by moving it within the user agent's
+    tree. Every node in it with a `scripts` attribute that isn't empty, and
+    each of that node's <a>ancestors</a> within the branch, isn't ready.
+* A node that isn't ready becomes ready as soon as it has no instances that
+    haven't settled, counting those about to be made for scripts it declares,
+    and no children that aren't ready. That may be because one was removed or
+    moved away.
+* A node that is ready stays ready, even if scripts or branches that aren't
+    are added to it.
+* A node that moves keeps its state. If it isn't ready, the node it moves to
+    waits for it, unless that is ready already.
+
+When a node becomes ready, the user agent sets its {{HypermapNode/ready}} to
+true and fires a <a>ready event</a> at it, in its own tree and at the same
+node in the <a>replica</a> of every running instance whose subtree contains
+it. A node's event comes before its parent's, and in a replica, after every
+change that preceded it. In a replica, a node that the instance's own script
+adds is a <a>new branch</a> from the moment it's added.
+
+<div class="example" id="example-ready">
+<pre highlight="javascript">
+// portfolio.js: totals the prices its inner scripts load
+const ready = (node) => node.ready || new Promise((resolve) => {
+  node.addEventListener('ready', resolve, { once: true });
+});
+
+export const start = async (hypermap) => {
+  const stocks = hypermap.root.at('stocks');
+  await ready(stocks);
+  hypermap.root.set('total', [...stocks].reduce((sum, stock) => sum + stock.at('price').value, 0));
+};
+</pre>
+</div>
+
+<div class="note">
+So `start` means "set up": what it awaits is what others wait for. A script
+that runs for as long as its node does, such as one that streams prices,
+starts its loop without awaiting it. One that awaits its own node's `ready`,
+or anything else that can't happen until it has settled, never settles, and
+its node and those above it are never ready.
+
+Readiness is a state as well as an event, as `document.readyState` is
+alongside `DOMContentLoaded`, because a script added to a running tree would
+have missed the events. A slow script doesn't become ready by taking too
+long: a client that can't wait has the frame's `load` event, which does.
+</div>
+
 <h4 id="stopping">Stopping</h4>
 
 To stop an instance, the user agent aborts its signal, stops syncing its
@@ -1461,6 +1536,13 @@ moves, so nodes keep their identity in the replica.
 Issue: Concurrent edits to the same list converge, but indices are not
 transformed, so a script's insert can land elsewhere than intended when the
 user agent's tree changed underneath it.
+
+Issue: A client event reaches every instance whose subtree holds its target at
+the same time. So {{Event/stopPropagation()}} in an inner script doesn't keep
+it from an outer one, which can't tell whether the inner one canceled it
+either. Delivering it from the inside out would be closer to the DOM, but adds
+a round trip for each nested script
+(<a href="https://github.com/allpurposemachines/hypermap/issues/48">issue #48</a>).
 
 Client events fired with <a>fire a client event</a> reach an instance after
 every change that preceded them, so an `input` listener sees the new value in
@@ -1553,7 +1635,9 @@ A {{HypermapFrame}} fires these events:
 : `navigate`
 :: A new resource was committed: {{HypermapFrame/hypermap}} has changed.
 : `load`
-:: The current resource's scripts have all been <a>called</a>.
+:: The current resource's root is <a for="HypermapNode">ready</a>, or 10
+    seconds have passed since its scripts began to start. Fires once for each
+    resource, after its root's <a>ready event</a>, if it was in time.
 : `error`
 :: A script failed to load, threw, or added a script it
     <a href="#scripts-adding-scripts">may not</a>. An {{ErrorEvent}} where

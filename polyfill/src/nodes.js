@@ -16,6 +16,17 @@ import { formatPointer } from './pointer.js';
 
 const emptyAttributes = Object.freeze({});
 
+// Nodes with scripts on or below them that haven't settled (see ready.js).
+const unready = new WeakSet();
+
+export const setReady = (node, ready) => {
+	if (ready) {
+		unready.delete(node);
+	} else {
+		unready.add(node);
+	}
+};
+
 // Internal access to private state, set from the classes' static blocks.
 let parentOf;
 let setIndex;
@@ -145,6 +156,12 @@ export class HypermapNode extends HypermapEventTarget {
 			tokens.push(node.key);
 		}
 		return formatPointer(tokens.reverse());
+	}
+
+	// Whether the scripts on this node and below it have all settled. When it
+	// becomes true, the node gets a ready event.
+	get ready() {
+		return !unready.has(this);
 	}
 
 	get attributes() {

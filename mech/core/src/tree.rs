@@ -81,8 +81,9 @@ pub struct Change {
 pub enum ChangeKind {
 	Value(Value),
 	Attribute { name: String, value: Option<Value> },
-	/// A child added at key, replacing whatever was there if replaced.
-	Added { key: Key, node: NodeId, encoded: Value, replaced: bool },
+	/// A child added at key, in place of the replaced one (since freed), if
+	/// there was one.
+	Added { key: Key, node: NodeId, encoded: Value, replaced: Option<NodeId> },
 	Removed { key: Key, node: NodeId },
 }
 
@@ -518,7 +519,7 @@ impl Tree {
 		self.changes.push(Change { chain, keys, kind });
 	}
 
-	fn record_added(&mut self, parent: NodeId, key: Key, node: NodeId, replaced: bool) {
+	fn record_added(&mut self, parent: NodeId, key: Key, node: NodeId, replaced: Option<NodeId>) {
 		if self.is_attached(parent) {
 			let encoded = self.encode(node);
 			self.record(parent, ChangeKind::Added { key, node, encoded, replaced });
@@ -628,7 +629,7 @@ impl Tree {
 			self.node_mut(old).parent = None;
 			self.free(old);
 		}
-		self.record_added(map, Key::Name(key.into()), child, old.is_some());
+		self.record_added(map, Key::Name(key.into()), child, old);
 		Ok(())
 	}
 
@@ -641,7 +642,7 @@ impl Tree {
 		}
 		self.check_insertable(list, child)?;
 		self.attach_list(list, Some(index), child);
-		self.record_added(list, Key::Index(index), child, false);
+		self.record_added(list, Key::Index(index), child, None);
 		Ok(())
 	}
 
@@ -660,7 +661,7 @@ impl Tree {
 		self.node_mut(child).parent = Some(list);
 		self.node_mut(old).parent = None;
 		self.free(old);
-		self.record_added(list, Key::Index(index), child, true);
+		self.record_added(list, Key::Index(index), child, Some(old));
 		Ok(())
 	}
 

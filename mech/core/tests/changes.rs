@@ -13,7 +13,7 @@ fn after(source: Value, op: Value, at: &str) -> Vec<Value> {
 	tree.take_changes();
 	apply_op(&mut tree, root, &op).unwrap();
 	let changes = tree.take_changes();
-	ops_for(&tree, &changes, node)
+	ops_for(&changes, node).into_iter().map(|(op, _)| op).collect()
 }
 
 #[test]

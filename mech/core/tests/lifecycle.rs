@@ -1,8 +1,8 @@
 //! Runs conformance/lifecycle.json, which the polyfill runs too: the user
 //! agent's side of scripts, against realms that do only what each step says.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -38,7 +38,6 @@ impl RealmHost for Host {
 	}
 }
 
-const EXPECTED: [&str; 4] = ["loading", "started", "stopped", "errors"];
 
 /// Lets everything that follows from a step happen. Only timers wait longer,
 /// and the clock is paused.
@@ -54,6 +53,9 @@ struct Resource {
 	/// Instances by name, with their script and id.
 	instances: HashMap<String, (String, u64)>,
 	errors: Rc<RefCell<Vec<Value>>>,
+	loaded: Rc<Cell<bool>>,
+	/// Sync items sent since the last step, by instance, other than ready.
+	synced: HashMap<String, Vec<Value>>,
 }
 
 impl Resource {
@@ -63,7 +65,17 @@ impl Resource {
 		let errors = Rc::new(RefCell::new(vec![]));
 		let reported = errors.clone();
 		page.set_error_handler(Box::new(move |error| reported.borrow_mut().push(json!(error.name.as_str()))));
-		Resource { page, host, instances: HashMap::new(), errors }
+		Resource { page, host, instances: HashMap::new(), errors, loaded: Rc::default(), synced: HashMap::new() }
+	}
+
+	fn named(&self, id: &Value) -> String {
+		self.instances.iter().find(|(_, (_, instance))| id == instance).unwrap().0.clone()
+	}
+
+	/// The paths of the nodes that aren't ready, in tree order.
+	fn unready(&self) -> Value {
+		let nodes = self.page.with_tree(|tree| tree.descendants(tree.root()));
+		nodes.into_iter().filter(|node| !self.page.is_ready(*node)).map(|node| json!(self.page.pointer(node))).collect()
 	}
 
 	fn send(&self, script: &str, message: Value) {
@@ -82,12 +94,16 @@ impl Resource {
 		let target = action.get(1).and_then(Value::as_str).unwrap_or_default();
 		match action[0].as_str().unwrap() {
 			"open" => {
-				let page = self.page.clone();
-				tokio::task::spawn_local(async move { page.start_scripts().await });
+				let (page, loaded) = (self.page.clone(), self.loaded.clone());
+				tokio::task::spawn_local(async move {
+					page.start_scripts().await;
+					loaded.set(true);
+				});
 			}
 			"load" => self.send(target, json!({ "type": "loaded" })),
 			"fail" => self.send(target, json!({ "type": "loaded", "error": { "name": "TypeError", "message": "It failed" } })),
 			"called" => self.send_from(target, json!({ "type": "started" })),
+			"settled" => self.send_from(target, json!({ "type": "settled" })),
 			"ops" => self.send_from(target, json!({ "type": "ops", "ops": action[2] })),
 			"client" => self.page.edit(&action[1]).unwrap(),
 			"wait" => tokio::time::advance(Duration::from_millis(action[1].as_u64().unwrap())).await,
@@ -100,7 +116,10 @@ impl Resource {
 	/// What the realms were sent since the last step, and the errors.
 	fn seen(&mut self) -> Value {
 		let (mut loading, mut started, mut stopped) = (vec![], vec![], vec![]);
-		for realm in self.host.realms.borrow_mut().iter_mut() {
+		let mut ready: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+		self.synced.clear();
+		let host = self.host.clone();
+		for realm in host.realms.borrow_mut().iter_mut() {
 			while let Ok(message) = realm.from_ua.try_recv() {
 				match message["type"].as_str().unwrap() {
 					"load" => loading.push(message["url"].clone()),
@@ -110,18 +129,50 @@ impl Resource {
 						self.instances.insert(name.clone(), (realm.script.clone(), message["id"].as_u64().unwrap()));
 						let mut tree = Tree::from_json(&json!(null)).unwrap();
 						let node = tree.decode(&message["snapshot"]).unwrap();
-						started.push(json!([name, tree.source(node)]));
+						started.push(json!([name, tree.source(node), message["unready"]]));
 					}
-					"stop" => {
-						let name = self.instances.iter().find(|(_, (_, id))| message["id"] == *id).unwrap().0;
-						stopped.push(json!(name));
+					"stop" => stopped.push(json!(self.named(&message["id"]))),
+					"sync" => {
+						let name = self.named(&message["id"]);
+						for item in message["items"].as_array().unwrap() {
+							if item["t"] == "ready" {
+								ready.entry(name.clone()).or_default().push(item["p"].clone());
+							} else {
+								self.synced.entry(name.clone()).or_default().push(item.clone());
+							}
+						}
 					}
 					_ => {}
 				}
 			}
 		}
-		json!({ "loading": loading, "started": started, "stopped": stopped, "errors": self.errors.take() })
+		json!({
+			"loading": loading,
+			"started": started,
+			"stopped": stopped,
+			"errors": self.errors.take(),
+			"ready": ready,
+			"load": self.loaded.take(),
+		})
 	}
+}
+
+/// What a step expects, in the shape of what's seen. Whatever a case leaves
+/// out isn't expected to happen, or, for some things, isn't checked.
+fn expected(step: &Value, seen: &mut Value) -> Value {
+	let mut wanted = json!({ "loading": [], "started": [], "stopped": [], "errors": [], "ready": {}, "load": false });
+	for (name, value) in wanted.as_object_mut().unwrap() {
+		if let Some(given) = step.get(name) {
+			*value = given.clone();
+		}
+	}
+	wanted["ready"].as_object_mut().unwrap().sort_keys();
+	// What isn't ready when an instance starts is only listed in some cases.
+	for (index, start) in seen["started"].as_array_mut().unwrap().iter_mut().enumerate() {
+		let length = wanted["started"].get(index).and_then(Value::as_array).map_or(2, Vec::len);
+		start.as_array_mut().unwrap().truncate(length);
+	}
+	wanted
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
@@ -136,13 +187,18 @@ async fn lifecycle() {
 				let mut resource = Resource::new(&case["source"], &url);
 				for (index, step) in case["steps"].as_array().unwrap().iter().enumerate() {
 					let mut actual = resource.step(step["do"].as_array().unwrap()).await;
-					let mut wanted = json!({});
-					for name in EXPECTED {
-						wanted[name] = step.get(name).cloned().unwrap_or(json!([]));
-					}
+					let mut wanted = expected(step, &mut actual);
 					if let Some(source) = step.get("source") {
 						wanted["source"] = source.clone();
 						actual["source"] = resource.page.source("").unwrap();
+					}
+					if let Some(unready) = step.get("unready") {
+						wanted["unready"] = unready.clone();
+						actual["unready"] = resource.unready();
+					}
+					for (instance, items) in step.get("sync").and_then(Value::as_object).into_iter().flatten() {
+						wanted["sync"][instance] = items.clone();
+						actual["sync"][instance] = json!(resource.synced.get(instance));
 					}
 					// As text, since key order is significant.
 					let (actual, wanted) = (actual.to_string(), wanted.to_string());

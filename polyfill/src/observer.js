@@ -222,18 +222,24 @@ export const addTap = (node, tap) => {
 	};
 };
 
+//
+// They run from the root down, so that the user agent, which taps its tree's
+// root, hears of a change before the scripts' ends of the replicas do.
 const runTaps = (init, parentOf, keyOf) => {
 	const tokens = [];
+	const found = [];
 	for (let node = init.target; node; node = parentOf(node)) {
 		const list = taps.get(node);
 		if (list && list.length > 0) {
-			const path = tokens.toReversed();
-			for (const tap of [...list]) {
-				tap(init, path);
-			}
+			found.push([[...list], tokens.toReversed()]);
 		}
 		if (parentOf(node)) {
 			tokens.push(keyOf(node));
+		}
+	}
+	for (const [list, path] of found.reverse()) {
+		for (const tap of list) {
+			tap(init, path);
 		}
 	}
 };

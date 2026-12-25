@@ -160,10 +160,18 @@ fn mode(key: &Key, replaced: bool) -> &'static str {
 	}
 }
 
+/// If the change at index removes a node that the next one adds, which is a
+/// move, the next one.
+pub fn moved_to(changes: &[Change], index: usize) -> Option<&Change> {
+	let ChangeKind::Removed { node: moved, .. } = &changes[index].kind else { return None };
+	changes.get(index + 1).filter(|next| matches!(&next.kind, ChangeKind::Added { node: added, .. } if added == moved))
+}
+
 /// Turns recorded changes into operations for a replica of the subtree at
-/// node, with paths relative to it. A removal followed at once by the
-/// addition of the same node is a move, if both are in the subtree.
-pub fn ops_for(_tree: &Tree, changes: &[Change], node: NodeId) -> Vec<Value> {
+/// node, with paths relative to it, each with the node it brings into the
+/// subtree, if it does. A removal followed at once by the addition of the
+/// same node is a move, if both are in the subtree.
+pub fn ops_for(changes: &[Change], node: NodeId) -> Vec<(Value, Option<NodeId>)> {
 	let mut ops = vec![];
 	let mut i = 0;
 	while i < changes.len() {
@@ -172,42 +180,46 @@ pub fn ops_for(_tree: &Tree, changes: &[Change], node: NodeId) -> Vec<Value> {
 		match &change.kind {
 			ChangeKind::Value(value) => {
 				if let Some(p) = relative(change, node) {
-					ops.push(json!({ "t": "value", "p": p, "v": value }));
+					ops.push((json!({ "t": "value", "p": p, "v": value }), None));
 				}
 			}
 			ChangeKind::Attribute { name, value } => {
 				if let Some(p) = relative(change, node) {
-					ops.push(match value {
+					let op = match value {
 						Some(value) => json!({ "t": "attr", "p": p, "name": name, "v": value }),
 						None => json!({ "t": "attr", "p": p, "name": name, "remove": true }),
-					});
+					};
+					ops.push((op, None));
 				}
 			}
-			ChangeKind::Added { key, encoded, replaced, .. } => {
+			ChangeKind::Added { key, node: added, encoded, replaced } => {
 				if let Some(p) = relative(change, node) {
-					ops.push(addition(p, key, encoded, *replaced));
+					ops.push((addition(p, key, encoded, replaced.is_some()), Some(*added)));
 				}
 			}
 			ChangeKind::Removed { key, node: moved } => {
 				let from = relative(change, node);
-				let next = changes.get(i).filter(|next| matches!(&next.kind, ChangeKind::Added { node: added, .. } if added == moved));
+				let next = moved_to(changes, i - 1);
 				let Some(next) = next else {
 					if let Some(p) = from {
-						ops.push(removal(p, key));
+						ops.push((removal(p, key), None));
 					}
 					continue;
 				};
 				i += 1;
 				let ChangeKind::Added { key: to_key, encoded, replaced, .. } = &next.kind else { unreachable!() };
 				match (from, relative(next, node)) {
-					(Some(from), Some(to)) => ops.push(json!({
-						"t": "move",
-						"from": { "p": from, "k": key.to_json() },
-						"to": { "p": to, "k": to_key.to_json() },
-						"mode": mode(to_key, *replaced),
-					})),
-					(Some(from), None) => ops.push(removal(from, key)),
-					(None, Some(to)) => ops.push(addition(to, to_key, encoded, *replaced)),
+					(Some(from), Some(to)) => {
+						let op = json!({
+							"t": "move",
+							"from": { "p": from, "k": key.to_json() },
+							"to": { "p": to, "k": to_key.to_json() },
+							"mode": mode(to_key, replaced.is_some()),
+						});
+						ops.push((op, None));
+					}
+					(Some(from), None) => ops.push((removal(from, key), None)),
+					(None, Some(to)) => ops.push((addition(to, to_key, encoded, replaced.is_some()), Some(*moved))),
 					(None, None) => {}
 				}
 			}

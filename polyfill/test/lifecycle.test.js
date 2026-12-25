@@ -2,7 +2,7 @@
 // side of scripts, against realms that do only what each step says.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import lifecycle from '../../conformance/lifecycle.json' with { type: 'json' };
-import { Hypermap, HypermapNode } from '../src/index.js';
+import { Hypermap, HypermapList, HypermapMap, HypermapNode } from '../src/index.js';
 import { setUrl } from '../src/hypermap.js';
 import { decode } from '../src/nodes.js';
 import { ScriptHost } from '../src/scripts.js';
@@ -17,7 +17,12 @@ const settle = async () => {
 	}
 };
 
-const expected = ['loading', 'started', 'stopped', 'errors'];
+const nothing = () => ({ loading: [], started: [], stopped: [], errors: [], ready: {}, load: false });
+
+const unreadyPaths = (node) => [
+	...(node.ready ? [] : [node.path]),
+	...(node instanceof HypermapMap || node instanceof HypermapList ? [...node.values()].flatMap(unreadyPaths) : []),
+];
 
 class Resource {
 	#hypermap;
@@ -25,6 +30,7 @@ class Resource {
 	#realms = new Map();
 	#instances = new Map();
 	#seen = {};
+	#synced = {};
 
 	constructor(source, url) {
 		this.#hypermap = new Hypermap(HypermapNode.from(source));
@@ -47,15 +53,27 @@ class Resource {
 					started++;
 					const name = started === 1 ? script : `${script} ${started}`;
 					this.#instances.set(name, { script, id: message.id });
-					this.#seen.started.push([name, decode(message.snapshot).toSource()]);
+					this.#seen.started.push([name, decode(message.snapshot).toSource(), message.unready ?? []]);
 				} else if (message.type === 'stop') {
-					const [name] = [...this.#instances].find(([, { id }]) => id === message.id);
-					this.#seen.stopped.push(name);
+					this.#seen.stopped.push(this.#named(message.id));
+				} else if (message.type === 'sync') {
+					const name = this.#named(message.id);
+					for (const item of message.items) {
+						if (item.t === 'ready') {
+							(this.#seen.ready[name] ??= []).push(item.p);
+						} else {
+							(this.#synced[name] ??= []).push(item);
+						}
+					}
 				}
 			},
 		});
 		this.#realms.set(script, port);
 		return port;
+	}
+
+	#named(id) {
+		return [...this.#instances].find(([, instance]) => instance.id === id)[0];
 	}
 
 	#from(script, message) {
@@ -67,13 +85,20 @@ class Resource {
 		this.#from(script, { id, ...message });
 	}
 
+	async #open() {
+		await this.#host.start();
+		this.#seen.load = true;
+	}
+
 	async step([action, target, detail]) {
-		this.#seen = Object.fromEntries(expected.map((name) => [name, []]));
+		this.#seen = nothing();
+		this.#synced = {};
 		const actions = {
-			open: () => void this.#host.start(),
+			open: () => void this.#open(),
 			load: () => this.#from(target, { type: 'loaded' }),
 			fail: () => this.#from(target, { type: 'loaded', error: { name: 'TypeError', message: 'It failed' } }),
 			called: () => this.#fromInstance(target, { type: 'started' }),
+			settled: () => this.#fromInstance(target, { type: 'settled' }),
 			ops: () => this.#fromInstance(target, { type: 'ops', ops: detail }),
 			client: () => applyOp(this.#hypermap.root, target),
 			wait: () => vi.advanceTimersByTimeAsync(target),
@@ -85,6 +110,14 @@ class Resource {
 
 	get source() {
 		return this.#hypermap.root.toSource();
+	}
+
+	get unready() {
+		return unreadyPaths(this.#hypermap.root);
+	}
+
+	get synced() {
+		return this.#synced;
 	}
 
 	close() {
@@ -100,11 +133,20 @@ describe('conformance: script lifecycle', () => {
 		it(name, async () => {
 			const resource = new Resource(source, lifecycle.url);
 			for (const [index, step] of steps.entries()) {
-				const seen = await resource.step(step.do);
-				const wanted = Object.fromEntries(expected.map((key) => [key, step[key] ?? []]));
-				expect(seen, `step ${index}: ${JSON.stringify(step.do)}`).toEqual(wanted);
-				if (step.source) {
-					expect(JSON.stringify(resource.source)).toBe(JSON.stringify(step.source));
+				const { do: action, source: after, unready, sync = {}, ...wanted } = step;
+				const label = `step ${index}: ${JSON.stringify(action)}`;
+				const seen = await resource.step(action);
+				// What isn't ready when an instance starts is only listed in some cases.
+				seen.started = seen.started.map((start, i) => start.slice(0, wanted.started?.[i]?.length ?? 2));
+				expect(seen, label).toEqual({ ...nothing(), ...wanted });
+				if (after) {
+					expect(JSON.stringify(resource.source), label).toBe(JSON.stringify(after));
+				}
+				if (unready) {
+					expect(resource.unready, label).toEqual(unready);
+				}
+				for (const [instance, items] of Object.entries(sync)) {
+					expect(resource.synced[instance], `${label}, sent to ${instance}`).toEqual(items);
 				}
 			}
 			resource.close();

@@ -83,6 +83,36 @@ Inner scripts wait until every script above them has been called: until
 `start` returns, or first awaits something. They don't wait for its promise.
 A script that's slow to load holds up those inside it for up to 5 seconds.
 
+In the other direction, a node is `ready` once the scripts on it and below it
+have finished setting up: once the promises their `start` functions return
+have settled, whether or not they succeeded. It gets a `ready` event then, so
+an outer script can wait for what's inside it:
+
+```javascript
+const ready = (node) => node.ready || new Promise((resolve) => {
+  node.addEventListener('ready', resolve, { once: true });
+});
+
+export const start = async (hypermap) => {
+  const stocks = hypermap.root.at('stocks');
+  await ready(stocks);
+  hypermap.root.at('count').value = stocks.size;
+};
+```
+
+So only await what others should wait for. If your script runs for as long as
+its node does, such as one that streams prices, start its loop without
+awaiting it:
+
+```javascript
+export const start = (hypermap, { signal }) => {
+  stream(hypermap.root, signal).catch(console.error); // not awaited or returned
+};
+```
+
+And don't await your own node's `ready`, which waits for you. The client's
+`load` event fires when the whole resource is ready, or after 10 seconds.
+
 When the tree changes, scripts follow: adding a node starts its scripts,
 removing or replacing it stops them, and moving it leaves them running.
 

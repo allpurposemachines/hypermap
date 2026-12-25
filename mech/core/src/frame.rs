@@ -109,11 +109,11 @@ impl Frame {
 		state.index.is_some_and(|index| index + 1 < state.entries.len())
 	}
 
-	/// Resolves once the current resource's scripts have started, as the
-	/// polyfill's load event.
+	/// Resolves once the current resource has loaded, as the polyfill's load
+	/// event.
 	pub async fn loaded(&self) {
 		if let Some(page) = self.page() {
-			page.scripts_started().await;
+			page.loaded().await;
 		}
 	}
 

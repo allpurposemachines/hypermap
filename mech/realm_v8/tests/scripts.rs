@@ -89,6 +89,32 @@ fn starts_scripts_from_the_root_down_with_what_those_above_set_up() {
 }
 
 #[test]
+fn tells_scripts_and_the_client_when_whats_below_is_ready() {
+	local(async {
+		let inner = module(
+			"export const start = async (h) => {
+				await new Promise((resolve) => setTimeout(resolve, 100));
+				h.root.set('result', 42);
+			};",
+		);
+		let outer = module(
+			"export const start = async (h) => {
+				const inner = h.root.at('a');
+				const before = inner.ready;
+				await new Promise((resolve) => inner.addEventListener('ready', resolve));
+				h.root.set('seen', [before, inner.ready, inner.at('result').value, h.root.ready]);
+			};",
+		);
+		let Setup { page, .. } = setup(json!({ "#": { "scripts": [outer] }, "a": { "#": { "scripts": [inner] } } }), PageOptions::default());
+		let root = page.node("").unwrap().unwrap();
+		assert!(!page.is_ready(root));
+		page.start_scripts().await;
+		assert!(page.is_ready(root));
+		assert_eq!(page.source("/seen").unwrap(), json!([false, true, 42, false]));
+	});
+}
+
+#[test]
 fn runs_one_realm_per_script_url_with_an_instance_per_node() {
 	local(async {
 		let a = module("let count = 0; export const start = (h) => { globalThis.shared = 'a'; h.root.set('n', ++count); };");

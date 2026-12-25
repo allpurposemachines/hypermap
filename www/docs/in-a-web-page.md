@@ -119,9 +119,11 @@ frame.addEventListener('navigate', watch);
 watch();
 ```
 
-The frame also fires `load` when the resource's scripts have started, `error`
-when one fails, and `close`. Close a frame you're finished with, to stop its
-scripts:
+The frame also fires `load` when the resource's scripts have finished setting
+up (or after 10 seconds, if they haven't), `error` when one fails, and
+`close`. Each node has a `ready` property and event too, for when the scripts
+on it and below it have finished. Close a frame you're finished with, to stop
+its scripts:
 
 ```javascript
 frame.close();
