@@ -30,8 +30,8 @@ let servicesOf;
 
 export class HypermapUserAgent {
 	#options;
-	// Locks and broadcast channels for scripts, shared by this user agent's
-	// frames, by origin.
+	// Locks, broadcast channels and storage for scripts, shared by this user
+	// agent's frames, by scope.
 	#services = new ScriptServices({ store: defaultStore() });
 
 	static {

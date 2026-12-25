@@ -130,7 +130,23 @@ fn caps_how_many_locks_and_channels_a_realm_can_have() {
 }
 
 #[test]
-fn a_file_store_keeps_storage_across_user_agents_one_file_per_origin() {
+fn a_file_store_takes_scopes_too_long_for_a_file_name() {
+	use mech_core::services::{Change, FileStore, Store};
+	let dir = std::env::temp_dir().join(format!("mech-storage-long-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&dir);
+	let store = FileStore::new(dir.clone());
+	let scopes = ["1", "2"].map(|end| format!("https://a.example data:text/javascript,{}{end}", "x".repeat(5000)));
+	for scope in &scopes {
+		store.write(scope, &Change::Set { area: "default".into(), key: "k".into(), value: json!(scope) });
+	}
+	for scope in &scopes {
+		assert_eq!(store.load(scope), vec![("default".to_string(), "k".to_string(), json!(scope))]);
+	}
+	let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_file_store_keeps_storage_across_user_agents_one_file_per_scope() {
 	use mech_core::services::FileStore;
 	let dir = std::env::temp_dir().join(format!("mech-storage-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&dir);

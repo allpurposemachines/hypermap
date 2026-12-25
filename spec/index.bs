@@ -1237,20 +1237,34 @@ HyperMap realm also runs in any server runtime that implements it, and needs
 nothing a native user agent can't provide without a browser engine.
 </div>
 
-User agents also provide APIs scoped to the resource's origin, with the web's
-interfaces where the web has one, shared by every instance of every script in
-every open resource of that origin in the user agent:
+User agents also provide APIs that let scripts share state, with the web's
+interfaces where the web has one. Each script has a
+<dfn>sharing scope</dfn>: the pair of its resource's origin and its own. It's
+shared by every instance of every script with the same pair, in every open
+resource in the user agent:
 
 * `navigator.locks`, the Web Locks API [[web-locks]], with lock names scoped
-    to the resource's origin. When a resource goes away, the locks its
+    to the <a>sharing scope</a>. When a resource goes away, the locks its
     scripts hold are released and their pending requests dropped.
 * `BroadcastChannel`, whose messages reach every other open channel with the
-    same name and origin, in any realm. Messages are JSON values: posting one
-    that JSON can't represent throws a "{{DataCloneError}}" {{DOMException}}.
+    same name and <a>sharing scope</a>, in any realm. Messages are JSON
+    values: posting one that JSON can't represent throws a
+    "{{DataCloneError}}" {{DOMException}}.
 * `storage` and `StorageArea`, an asynchronous key-value store with the
     interface of the KV Storage proposal [[KV-STORAGE]], kept by the user
-    agent for the resource's origin across resources and sessions (see
+    agent for the <a>sharing scope</a> across resources and sessions (see
     below).
+
+An opaque origin, such as a `data:` URL's, is the same as no other script's,
+so a script that has one shares only with instances of the same URL.
+
+<div class="note">
+So a service's own scripts share with each other, across its resources, and a
+script a service uses from another origin shares with that origin's other
+scripts on the same service. It can't read what the service's own scripts
+keep, or learn what the client does on another service that uses the same
+script, just as browsers partition third parties' storage by top-level site.
+</div>
 
 <div class="note">
 These replace the sandbox's own, which an opaque origin makes useless: the
@@ -1271,7 +1285,7 @@ interface StorageArea {
 };
 </pre>
 
-A {{StorageArea}} is a named area of the resource's origin's storage. The
+A {{StorageArea}} is a named area of the <a>sharing scope</a>'s storage. The
 global `storage` is the area named "`default`"; `new StorageArea(name)`
 gives another, and areas with the same name are the same area. Keys are
 strings and values are JSON values, ordered by key as strings compare in
@@ -1287,10 +1301,10 @@ JavaScript (by UTF-16 code units).
     and iterating the area itself gives its entries.
 
 A key that isn't a string rejects with a "{{DataError}}" {{DOMException}}.
-User agents limit each origin's storage, counting each entry's key and its
+User agents limit each scope's storage, counting each entry's key and its
 value's JSON text in UTF-16 code units, and should allow at least 5,000,000.
 A write that would go over rejects with a "{{QuotaExceededError}}"
-{{DOMException}} and stores nothing. Each origin's requests take effect in
+{{DOMException}} and stores nothing. Each scope's requests take effect in
 the order they're made.
 
 <div class="note">

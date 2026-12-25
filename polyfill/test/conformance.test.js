@@ -6,12 +6,13 @@ import operations from '../../conformance/operations.json' with { type: 'json' }
 import parse from '../../conformance/parse.json' with { type: 'json' };
 import pointer from '../../conformance/pointer.json' with { type: 'json' };
 import resolve from '../../conformance/resolve.json' with { type: 'json' };
+import scope from '../../conformance/scope.json' with { type: 'json' };
 import storage from '../../conformance/storage.json' with { type: 'json' };
 import { Hypermap, HypermapList, HypermapMap, HypermapNode } from '../src/index.js';
 import { encode } from '../src/nodes.js';
 import { parsePointer } from '../src/pointer.js';
 import { activationRequest, capabilityFor, controlFor, parseResource } from '../src/resource.js';
-import { ScriptServices } from '../src/services.js';
+import { ScriptServices, scopeOf } from '../src/services.js';
 import { applyOp } from '../src/sync.js';
 
 const errorName = (fn) => {
@@ -132,6 +133,15 @@ describe('conformance: following', () => {
 	}
 });
 
+describe('conformance: sharing', () => {
+	for (const { name, realms, shared } of scope.cases) {
+		it(name, () => {
+			const groups = Map.groupBy(realms.keys(), (index) => scopeOf(realms[index].resource, realms[index].script));
+			same([...groups.values()], shared);
+		});
+	}
+});
+
 describe('conformance: storage', () => {
 	for (const { name, steps } of storage.cases) {
 		it(name, async () => {
@@ -146,7 +156,7 @@ describe('conformance: storage', () => {
 			};
 			let nextId = 0;
 			for (const step of steps) {
-				const { answers, handle } = realm(step.origin ?? 'https://a.example');
+				const { answers, handle } = realm(step.scope ?? 'https://a.example');
 				const requestId = nextId++;
 				const before = answers.length;
 				expect(handle.receive({ type: 'storage', requestId, ...step.request })).toBe(true);

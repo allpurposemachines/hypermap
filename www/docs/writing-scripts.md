@@ -166,6 +166,9 @@ Scripts run in a sandbox:
 - Network requests carry no credentials, `Origin: null` and no `Referer`, and
   can only go to the resource's origin and the script's own. Serve scripts and
   anything they fetch with `Access-Control-Allow-Origin: *`.
+- `storage`, `navigator.locks` and `BroadcastChannel` are shared by scripts
+  from the same origin, on resources from the same origin. A script you load
+  from elsewhere can't see what your own scripts store.
 - Capabilities never reach scripts, and changing a control's `href` or
   `method` means its capability isn't sent.
 - There's no `location`: `import.meta.url` is the script's own URL, and

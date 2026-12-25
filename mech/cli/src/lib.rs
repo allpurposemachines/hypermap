@@ -23,7 +23,8 @@ pub fn pid_path() -> String {
 	std::env::var("MECH_PID_PATH").unwrap_or_else(|_| "/tmp/mech.pid".to_string())
 }
 
-/// Where scripts' storage is kept: a file per origin.
+/// Where scripts' storage is kept: a file per scope (the resource's origin
+/// with the script's).
 pub fn storage_path() -> std::path::PathBuf {
 	if let Ok(path) = std::env::var("MECH_STORAGE_PATH") {
 		return path.into();

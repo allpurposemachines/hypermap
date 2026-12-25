@@ -25,7 +25,7 @@ use crate::network::AddressSpace;
 use crate::pointer;
 use crate::realm::{RealmHandle, RealmHost};
 use crate::resource::{Capabilities, Resource};
-use crate::services::{ServiceClient, Services};
+use crate::services::{ServiceClient, Services, scope_of};
 use crate::sync::{apply_op, ops_for};
 use crate::tree::{ChangeKind, Key, Kind, NodeId, Tree};
 
@@ -41,8 +41,8 @@ pub struct PageOptions {
 	pub activation_timeout: Duration,
 	/// How long a realm gets to run abort handlers before it's destroyed.
 	pub stop_grace: Duration,
-	/// Locks and broadcast channels for scripts; pages sharing them share
-	/// them by origin.
+	/// Locks, broadcast channels and storage for scripts; pages sharing them
+	/// share them by scope (see scope_of).
 	pub services: Rc<Services>,
 }
 
@@ -461,7 +461,7 @@ impl Page {
 		}
 		let channel = self.host.create(url, &origins, self.address_space())?;
 		let sender = channel.sender();
-		let services = self.options.services.connect(origin_of(&self.url), Box::new(move |message| {
+		let services = self.options.services.connect(scope_of(&self.url, url), Box::new(move |message| {
 			let _ = sender.send(message);
 		}));
 		let (handle, mut from_realm) = channel.split();

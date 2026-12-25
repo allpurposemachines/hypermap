@@ -1,9 +1,8 @@
 //! The user agent's side of the APIs it provides to scripts (#37): Web
-//! Locks, BroadcastChannel and storage, scoped to the resource's origin and
-//! shared by every page of that origin open in the user agent. Each realm is a
-//! client. Its messages are untrusted: ids are its own, and malformed
-//! messages are dropped. A port of the polyfill's services.js; see
-//! spec/realm-protocol.md.
+//! Locks, BroadcastChannel and storage, shared by every realm of the same
+//! scope (see scope_of) open in the user agent. Each realm is a client. Its
+//! messages are untrusted: ids are its own, and malformed messages are
+//! dropped. A port of the polyfill's services.js; see spec/realm-protocol.md.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -11,6 +10,19 @@ use std::fmt;
 use std::rc::Rc;
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use url::Url;
+
+/// What a script shares storage, locks and channels with: other scripts from
+/// its origin, running for resources of one origin. So a service's own
+/// scripts share, and a third party's get nothing of the service's. An opaque
+/// origin (a data: URL's) is no other script's, so such a script shares only
+/// with itself.
+pub fn scope_of(resource: &Url, script: &Url) -> String {
+	let origin = script.origin();
+	let script = if origin.is_tuple() { origin.ascii_serialization() } else { script.to_string() };
+	format!("{} {script}", resource.origin().ascii_serialization())
+}
 
 type Send = Box<dyn Fn(Value)>;
 
@@ -47,13 +59,13 @@ struct Queue {
 }
 
 struct Client {
-	origin: String,
+	scope: String,
 	send: Send,
 	locks: HashMap<u64, String>,
 	channels: HashMap<u64, String>,
 }
 
-/// A change to an origin's storage, for a store to keep.
+/// A change to a scope's storage, for a store to keep.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
 	Set { area: String, key: String, value: Value },
@@ -61,13 +73,13 @@ pub enum Change {
 	Clear { area: String },
 }
 
-/// Where storage is kept between runs. Every origin's entries are loaded
-/// once, when a realm of that origin first uses storage; every change is
+/// Where storage is kept between runs. Every scope's entries are loaded
+/// once, when a realm of that scope first uses storage; every change is
 /// then written, in order.
 pub trait Store {
-	/// Every (area, key, value) the origin has.
-	fn load(&self, origin: &str) -> Vec<(String, String, Value)>;
-	fn write(&self, origin: &str, change: &Change);
+	/// Every (area, key, value) the scope has.
+	fn load(&self, scope: &str) -> Vec<(String, String, Value)>;
+	fn write(&self, scope: &str, change: &Change);
 }
 
 /// A store that keeps nothing beyond the user agent's lifetime.
@@ -82,7 +94,7 @@ impl Store for MemoryStore {
 	fn write(&self, _origin: &str, _change: &Change) {}
 }
 
-/// A store on disk: a JSON file per origin in a directory, holding a list
+/// A store on disk: a JSON file per scope in a directory, holding a list
 /// of [area, key, value], rewritten whole (through a temporary file and a
 /// rename) on each change.
 #[derive(Debug)]
@@ -95,24 +107,27 @@ impl FileStore {
 		FileStore { dir }
 	}
 
-	fn path(&self, origin: &str) -> std::path::PathBuf {
-		let name: String = origin
+	fn path(&self, scope: &str) -> std::path::PathBuf {
+		let name: String = scope
 			.bytes()
 			.map(|b| if b.is_ascii_alphanumeric() || b == b'.' || b == b'-' { (b as char).to_string() } else { format!("%{b:02X}") })
 			.collect();
+		// A data: script's scope holds its whole URL, which can be too long
+		// for a file's name.
+		let name = if name.len() > 200 { format!("{:x}", Sha256::digest(scope)) } else { name };
 		self.dir.join(format!("{name}.json"))
 	}
 }
 
 impl Store for FileStore {
-	fn load(&self, origin: &str) -> Vec<(String, String, Value)> {
-		let Ok(text) = std::fs::read_to_string(self.path(origin)) else { return vec![] };
+	fn load(&self, scope: &str) -> Vec<(String, String, Value)> {
+		let Ok(text) = std::fs::read_to_string(self.path(scope)) else { return vec![] };
 		let entries: Vec<(String, String, Value)> = serde_json::from_str(&text).unwrap_or_default();
 		entries
 	}
 
-	fn write(&self, origin: &str, change: &Change) {
-		let mut entries = self.load(origin);
+	fn write(&self, scope: &str, change: &Change) {
+		let mut entries = self.load(scope);
 		match change {
 			Change::Set { area, key, value } => match entries.iter_mut().find(|(a, k, _)| a == area && k == key) {
 				Some(entry) => entry.2 = value.clone(),
@@ -121,13 +136,13 @@ impl Store for FileStore {
 			Change::Delete { area, key } => entries.retain(|(a, k, _)| a != area || k != key),
 			Change::Clear { area } => entries.retain(|(a, _, _)| a != area),
 		}
-		let path = self.path(origin);
+		let path = self.path(scope);
 		let temporary = path.with_extension("json.tmp");
 		let written = std::fs::create_dir_all(&self.dir)
 			.and_then(|()| std::fs::write(&temporary, serde_json::to_string(&entries).unwrap_or_default()))
 			.and_then(|()| std::fs::rename(&temporary, &path));
 		if let Err(error) = written {
-			eprintln!("mech: couldn't keep storage for {origin}: {error}");
+			eprintln!("mech: couldn't keep storage for {scope}: {error}");
 		}
 	}
 }
@@ -148,7 +163,7 @@ impl PartialOrd for Key {
 	}
 }
 
-/// What an entry counts against its origin's quota: its key and its
+/// What an entry counts against its scope's quota: its key and its
 /// value's JSON text, in UTF-16 code units.
 fn size_of(key: &str, value: &Value) -> usize {
 	key.encode_utf16().count() + value.to_string().encode_utf16().count()
@@ -174,7 +189,7 @@ struct State {
 	storage: HashMap<String, Storage>,
 	clients: HashMap<ClientId, Client>,
 	locks: HashMap<(String, String), Queue>,
-	// (origin, name) -> open channels, as (client, channel id)
+	// (scope, name) -> open channels, as (client, channel id)
 	channels: HashMap<(String, String), HashSet<(ClientId, u64)>>,
 	next_client: u64,
 }
@@ -214,21 +229,21 @@ fn free(queue: &Queue, mode: Mode) -> bool {
 
 impl Services {
 	/// limit caps each realm's locks (held or queued) and open channels.
-	/// Storage is kept in memory, with a quota of 5,000,000 per origin.
+	/// Storage is kept in memory, with a quota of 5,000,000 per scope.
 	pub fn new(limit: usize) -> Self {
 		Services::with_storage(limit, 5_000_000, Rc::new(MemoryStore))
 	}
 
-	/// quota caps each origin's storage, kept in store.
+	/// quota caps each scope's storage, kept in store.
 	pub fn with_storage(limit: usize, quota: usize, store: Rc<dyn Store>) -> Self {
 		Services { limit, quota, store, state: RefCell::new(State::default()) }
 	}
 
-	pub fn connect(self: &Rc<Self>, origin: String, send: Send) -> ServiceClient {
+	pub fn connect(self: &Rc<Self>, scope: String, send: Send) -> ServiceClient {
 		let mut state = self.state.borrow_mut();
 		let id = ClientId(state.next_client);
 		state.next_client += 1;
-		state.clients.insert(id, Client { origin, send, locks: HashMap::new(), channels: HashMap::new() });
+		state.clients.insert(id, Client { scope, send, locks: HashMap::new(), channels: HashMap::new() });
 		ServiceClient { services: self.clone(), id }
 	}
 
@@ -309,10 +324,10 @@ impl Services {
 		if method == "set" && value.is_none() {
 			return Err(("DataError", "A stored value must be a JSON value".into()));
 		}
-		let origin = self.state.borrow().clients[&client].origin.clone();
-		self.load(&origin);
+		let scope = self.state.borrow().clients[&client].scope.clone();
+		self.load(&scope);
 		let mut state = self.state.borrow_mut();
-		let storage = state.storage.get_mut(&origin).unwrap();
+		let storage = state.storage.get_mut(&scope).unwrap();
 		let entries = storage.areas.get(area);
 		let change = match method {
 			"get" => return Ok(entries.and_then(|entries| entries.get(&Key(key.unwrap().into())).cloned())),
@@ -322,7 +337,7 @@ impl Services {
 				let (key, value) = (key.unwrap(), value.unwrap());
 				let before = entries.and_then(|entries| entries.get(&Key(key.into()))).map_or(0, |old| size_of(key, old));
 				if storage.used - before + size_of(key, value) > self.quota {
-					return Err(("QuotaExceededError", "The origin's storage quota is used up".into()));
+					return Err(("QuotaExceededError", "The scope's storage quota is used up".into()));
 				}
 				storage.put(area.into(), key.into(), value.clone());
 				Change::Set { area: area.into(), key: key.into(), value: value.clone() }
@@ -341,19 +356,19 @@ impl Services {
 			}
 		};
 		drop(state);
-		self.store.write(&origin, &change);
+		self.store.write(&scope, &change);
 		Ok(None)
 	}
 
-	fn load(&self, origin: &str) {
-		if self.state.borrow().storage.contains_key(origin) {
+	fn load(&self, scope: &str) {
+		if self.state.borrow().storage.contains_key(scope) {
 			return;
 		}
 		let mut storage = Storage::default();
-		for (area, key, value) in self.store.load(origin) {
+		for (area, key, value) in self.store.load(scope) {
 			storage.put(area, key, value);
 		}
-		self.state.borrow_mut().storage.insert(origin.into(), storage);
+		self.state.borrow_mut().storage.insert(scope.into(), storage);
 	}
 
 	// -- Locks -------------------------------------------------------------------
@@ -374,7 +389,7 @@ impl Services {
 		if name.starts_with('-') {
 			return;
 		}
-		let origin = {
+		let scope = {
 			let state = self.state.borrow();
 			let owner = &state.clients[&client];
 			if owner.locks.contains_key(&lock_id) {
@@ -385,10 +400,10 @@ impl Services {
 				self.send(client, json!({ "type": "lock-unavailable", "lockId": lock_id }));
 				return;
 			}
-			owner.origin.clone()
+			owner.scope.clone()
 		};
 		let lock = Lock { client, lock_id, name: name.to_string(), mode };
-		let key = (origin, name.to_string());
+		let key = (scope, name.to_string());
 		if steal {
 			let stolen = std::mem::take(&mut self.state.borrow_mut().locks.entry(key.clone()).or_default().held);
 			for held in stolen {
@@ -432,7 +447,7 @@ impl Services {
 			let mut state = self.state.borrow_mut();
 			let Some(owner) = state.clients.get_mut(&client) else { return };
 			let Some(name) = owner.locks.remove(&lock_id) else { return };
-			let key = (owner.origin.clone(), name);
+			let key = (owner.scope.clone(), name);
 			if let Some(queue) = state.locks.get_mut(&key) {
 				queue.held.retain(|lock| !(lock.client == client && lock.lock_id == lock_id));
 				queue.queue.retain(|lock| !(lock.client == client && lock.lock_id == lock_id));
@@ -448,7 +463,7 @@ impl Services {
 			let state = self.state.borrow();
 			let Some(owner) = state.clients.get(&client) else { return };
 			let Some(name) = owner.locks.get(&lock_id) else { return };
-			state.locks.get(&(owner.origin.clone(), name.clone())).is_some_and(|queue| queue.queue.iter().any(|l| l.client == client && l.lock_id == lock_id))
+			state.locks.get(&(owner.scope.clone(), name.clone())).is_some_and(|queue| queue.queue.iter().any(|l| l.client == client && l.lock_id == lock_id))
 		};
 		if queued {
 			self.release(client, lock_id);
@@ -485,10 +500,10 @@ impl Services {
 
 	fn snapshot(&self, client: ClientId) -> (Vec<Value>, Vec<Value>) {
 		let state = self.state.borrow();
-		let origin = &state.clients[&client].origin;
+		let scope = &state.clients[&client].scope;
 		let describe = |lock: &Lock| json!({ "name": lock.name, "mode": lock.mode.as_str(), "clientId": format!("client-{}", lock.client.0) });
 		let (mut held, mut pending) = (vec![], vec![]);
-		let mut keys: Vec<&(String, String)> = state.locks.keys().filter(|(o, _)| o == origin).collect();
+		let mut keys: Vec<&(String, String)> = state.locks.keys().filter(|(o, _)| o == scope).collect();
 		keys.sort();
 		for key in keys {
 			let queue = &state.locks[key];
@@ -508,11 +523,11 @@ impl Services {
 			return;
 		}
 		owner.channels.insert(channel_id, name.to_string());
-		let key = (owner.origin.clone(), name.to_string());
+		let key = (owner.scope.clone(), name.to_string());
 		state.channels.entry(key).or_default().insert((client, channel_id));
 	}
 
-	// Delivers to every other open channel of the same name and origin, in
+	// Delivers to every other open channel of the same name and scope, in
 	// any realm, as BroadcastChannel does.
 	fn post(&self, client: ClientId, message: &Value) {
 		let Some(channel_id) = id(message.get("channelId")) else { return };
@@ -521,7 +536,7 @@ impl Services {
 			let state = self.state.borrow();
 			let owner = &state.clients[&client];
 			let Some(name) = owner.channels.get(&channel_id) else { return };
-			let mut ends: Vec<(ClientId, u64)> = state.channels.get(&(owner.origin.clone(), name.clone())).into_iter().flatten().copied().collect();
+			let mut ends: Vec<(ClientId, u64)> = state.channels.get(&(owner.scope.clone(), name.clone())).into_iter().flatten().copied().collect();
 			ends.sort_by_key(|(c, i)| (c.0, *i));
 			ends.into_iter().filter(|end| *end != (client, channel_id)).collect()
 		};
@@ -534,7 +549,7 @@ impl Services {
 		let mut state = self.state.borrow_mut();
 		let Some(owner) = state.clients.get_mut(&client) else { return };
 		let Some(name) = owner.channels.remove(&channel_id) else { return };
-		let key = (owner.origin.clone(), name);
+		let key = (owner.scope.clone(), name);
 		if let Some(ends) = state.channels.get_mut(&key) {
 			ends.remove(&(client, channel_id));
 			if ends.is_empty() {

@@ -87,17 +87,19 @@ Errors are `{ name, message }`. The realm turns `TypeError`, `RangeError` and
 
 `navigator.locks`, `BroadcastChannel` and `storage` (see the spec's Script
 Isolation) use messages of their own. The user agent keeps their state,
-shared by every realm of every open resource with the same origin; ids are
-chosen by the realm, unique within it. When a realm goes away, or the
-resource it runs for does, its locks are released, its queued requests
-dropped and its channels closed. Storage is kept beyond that, by origin.
+shared by every realm with the same scope: the pair of its resource's origin
+and its script's (or the script's whole URL, if its origin is opaque). The
+cases in `conformance/scope.json` pin this down. Ids are chosen by the realm,
+unique within it. When a realm goes away, or the resource it runs for does,
+its locks are released, its queued requests dropped and its channels closed.
+Storage is kept beyond that, by scope.
 
 | From | `type` | Members | Meaning |
 |---|---|---|---|
 | realm | `lock-request` | `lockId`, `name`, `mode`, `ifAvailable`, `steal` | Request a lock; `mode` is `exclusive` or `shared`. |
 | realm | `lock-release` | `lockId` | Release a held lock, or drop a queued request. |
 | realm | `lock-abort` | `lockId` | Drop a request that's still queued. |
-| realm | `lock-query` | `queryId` | Ask for the origin's held and pending locks. |
+| realm | `lock-query` | `queryId` | Ask for the scope's held and pending locks. |
 | agent | `lock-granted` | `lockId` | The lock is held. |
 | agent | `lock-unavailable` | `lockId` | An `ifAvailable` request couldn't be granted at once, or the realm has too many. |
 | agent | `lock-stolen` | `lockId` | Another request stole the lock. |
@@ -116,10 +118,10 @@ the lock at once, and every holder gets `lock-stolen`. The user agent caps how
 many locks and channels a realm can have.
 
 The user agent answers every `storage` request with a valid `requestId`, in
-the order they arrive for the origin, with an error if it's malformed: a
+the order they arrive for the scope, with an error if it's malformed: a
 `DataError` for a key or area that isn't a string or a `set` without a
 value, `NotSupportedError` for an unknown method, and `QuotaExceededError`
-for a write over the origin's quota, which stores nothing. The cases in
+for a write over the scope's quota, which stores nothing. The cases in
 `conformance/storage.json` pin this down.
 
 A realm flushes its pending operations before each `act`, so the user agent
@@ -182,7 +184,7 @@ send anything. A user agent:
 - presents a capability only when the control's `href` and `method` are those
   it was issued with;
 - accepts lock and channel messages only for the realm's own ids, and keeps
-  each realm to its resource's origin, for storage too;
+  each realm to its own scope, for storage too;
 - never sends capabilities, keys or the client's state into a realm.
 
 A user agent also waits a bounded time (5 seconds) for an `event-result`,
