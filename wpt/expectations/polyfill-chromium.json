@@ -19,7 +19,16 @@
   "FileAPI/url/url-with-xhr.any.js": [
     "Blob URLs can be used in XHR",
     "XHR with a fragment should succeed",
+    "XHR of a revoked URL should fail",
     "Only exact matches should revoke URLs, using XHR",
+    "Appending a query string should cause XHR to fail",
+    "Appending a path should cause XHR to fail",
+    "XHR with method \"HEAD\" should fail",
+    "XHR with method \"POST\" should fail",
+    "XHR with method \"DELETE\" should fail",
+    "XHR with method \"OPTIONS\" should fail",
+    "XHR with method \"PUT\" should fail",
+    "XHR with method \"CUSTOM\" should fail",
     "XHR should return Content-Type from Blob",
     "Revoke blob URL after open(), will fetch"
   ],
@@ -7782,7 +7791,6 @@
   "dom/abort/AbortSignal.any.js": false,
   "encoding/api-invalid-label.any.js?3001-last": false,
   "encoding/api-replacement-encodings.any.js": false,
-  "encoding/api-surrogates-utf8.any.js": false,
   "encoding/encodeInto-tail-unmodified.any.js": false,
   "encoding/encodeInto.any.js": false,
   "encoding/replacement-encodings.any.js": [
@@ -9527,9 +9535,6 @@
   ],
   "web-locks/mode-exclusive.https.any.js": false,
   "web-locks/mode-mixed.https.any.js": false,
-  "web-locks/mode-shared.https.any.js": [
-    "Lock requests are granted in order"
-  ],
   "web-locks/non-secure-context.any.js": [
     "API presence in non-secure contexts"
   ],
@@ -9554,6 +9559,12 @@
   ],
   "webmessaging/message-channels/close.any.js": [
     "close() detaches a MessagePort (but not the one its entangled with)"
+  ],
+  "webmessaging/message-channels/worker-post-after-close.any.js": [
+    "MessageChannel/MessagePort should not work after a worker self.close()"
+  ],
+  "webmessaging/message-channels/worker.any.js": [
+    "MessageChannel/MessagePort created and used after a worker self.close()"
   ],
   "websockets/Close-1000-reason.any.js?default": false,
   "websockets/Close-1000-reason.any.js?wss": false,
@@ -9620,7 +9631,9 @@
   "websockets/Create-nonAscii-protocol-string.any.js?wss": [
     "Create WebSocket - Pass a valid URL and a protocol string with non-ascii values - SYNTAX_ERR is thrown"
   ],
-  "websockets/Create-on-worker-shutdown.any.js": false,
+  "websockets/Create-on-worker-shutdown.any.js": [
+    "WebSocket created after a worker self.close()"
+  ],
   "websockets/Create-protocol-with-space.any.js?default": [
     "Create WebSocket - Pass a valid URL and a protocol string with a space in it - SYNTAX_ERR is thrown"
   ],

@@ -41,20 +41,12 @@ pub fn permits(space: AddressSpace, url: &Url) -> Result<(), String> {
 	if space.may_reach(ip) { Ok(()) } else { Err(unreachable(&ip.to_string(), ip)) }
 }
 
-/// A client for loading modules that reaches only what `space` may,
-/// through redirects too.
+/// A client for loading modules, which reaches only what `space` may. The
+/// loader follows redirects itself, since it checks each URL.
 pub fn client(space: AddressSpace) -> reqwest::Client {
-	let mut builder = crate::http_client();
+	let mut builder = crate::http_client().redirect(reqwest::redirect::Policy::none());
 	if space != AddressSpace::Loopback {
-		builder = builder.dns_resolver(std::sync::Arc::new(Within(space))).redirect(reqwest::redirect::Policy::custom(move |attempt| {
-			if attempt.previous().len() >= 10 {
-				return attempt.error("too many redirects");
-			}
-			match permits(space, attempt.url()) {
-				Ok(()) => attempt.follow(),
-				Err(error) => attempt.error(error),
-			}
-		}));
+		builder = builder.dns_resolver(std::sync::Arc::new(Within(space)));
 	}
 	builder.build().expect("an HTTP client")
 }

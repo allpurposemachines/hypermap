@@ -166,6 +166,9 @@ Scripts run in a sandbox:
 - Network requests carry no credentials, `Origin: null` and no `Referer`, and
   can only go to the resource's origin and the script's own. Serve scripts and
   anything they fetch with `Access-Control-Allow-Origin: *`.
+- Static imports can come from anywhere. A dynamic `import()` is limited like
+  any other request, so import what you need from a CDN at the top of the
+  module.
 - `storage`, `navigator.locks` and `BroadcastChannel` are shared by scripts
   from the same origin, on resources from the same origin. A script you load
   from elsewhere can't see what your own scripts store.
@@ -175,5 +178,9 @@ Scripts run in a sandbox:
   `hypermap.url` is the resource's.
 - Each instance works on its own copy of its subtree, which it reads and
   writes synchronously. The user agent keeps the copies in sync.
+
+So you can use a script from another origin without it reaching the rest of
+your service. It can still send the data under its node to its own origin, so
+declare it on the smallest node that works.
 
 The [spec](/spec/#scripts) has the full model.

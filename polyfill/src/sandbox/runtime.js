@@ -173,11 +173,42 @@ export class SandboxRuntime {
 	}
 }
 
+const moduleFrom = (source) => `data:text/javascript,${encodeURIComponent(source)}`;
+
+// Imports a script's module, calling lock once its static imports have been
+// fetched and before any of its code runs. Static imports can come from
+// anywhere, since their URLs can't depend on anything the script knows; from
+// lock on, the host keeps the realm to its own origins. It works because a
+// module graph is fetched and linked whole before any of it is evaluated,
+// and then in order, so the module that calls lock, the first import here,
+// is evaluated first.
+const importLocked = async (url, { importModule, lock, global }) => {
+	const name = '__hypermapLock';
+	Object.defineProperty(global, name, {
+		configurable: true,
+		value: () => {
+			delete global[name];
+			lock();
+		},
+	});
+	const entry = moduleFrom(`import ${JSON.stringify(moduleFrom(`${name}()`))};import * as script from ${JSON.stringify(url)};export{script}`);
+	try {
+		return (await importModule(entry)).script;
+	} catch (error) {
+		// Engines name the module they were asked for, which was ours.
+		if (String(error?.message).includes(entry)) {
+			throw new TypeError(error.message.replaceAll(entry, url));
+		}
+		throw error;
+	}
+};
+
 // A host's entry point: installs the Hypermap interface in the realm's
 // global object and serves the user agent on port. port needs postMessage()
 // and onmessage, carrying JSON-compatible messages; importModule(url) loads
-// a script's module. Nothing here is specific to a host.
-export const connect = (port, { importModule, global = globalThis }) => {
+// a module; and lock() keeps the realm, from then on, from loading anything
+// from origins other than its own. Nothing here is specific to a host.
+export const connect = (port, { importModule, lock, global = globalThis }) => {
 	installGlobals(global);
 	const provided = createProvided({
 		post: (message) => port.postMessage(message),
@@ -187,7 +218,10 @@ export const connect = (port, { importModule, global = globalThis }) => {
 		MessageEvent: global.MessageEvent ?? globalThis.MessageEvent,
 	});
 	installProvided(global, provided);
-	return new SandboxRuntime(port, { importModule, other: provided.receive });
+	return new SandboxRuntime(port, {
+		importModule: lock ? (url) => importLocked(url, { importModule, lock, global }) : importModule,
+		other: provided.receive,
+	});
 };
 
 // Puts the provided APIs where the web has them, replacing an opaque

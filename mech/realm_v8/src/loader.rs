@@ -1,6 +1,11 @@
-//! Loads script modules: http(s) and data: URLs. Imports aren't limited to
-//! the realm's origins (the spec allows any), but must be JavaScript, and
-//! can't come from a more private network than the resource (see reach.rs).
+//! Loads script modules: http(s) and data: URLs. A script's static imports
+//! can come from any origin, but once the realm is locked, which is before any
+//! of its code runs, only from the realm's own, so it can't put what it knows
+//! in another's URL. Modules must be JavaScript, and can't come from a more
+//! private network than the resource (see reach.rs).
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use deno_core::error::ModuleLoaderError;
 use deno_core::{
@@ -12,18 +17,41 @@ use mech_core::frame::cors_warning;
 use mech_core::network::AddressSpace;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
+use url::Url;
 
 pub struct Loader {
 	http: reqwest::Client,
 	space: AddressSpace,
+	/// The realm's origins, and whether it's kept to them yet.
+	origins: Rc<[String]>,
+	locked: Rc<Cell<bool>>,
 	/// The realm's channel to the user agent, for warnings.
 	to_agent: mpsc::UnboundedSender<Value>,
 }
 
 impl Loader {
-	pub fn new(http: reqwest::Client, space: AddressSpace, to_agent: mpsc::UnboundedSender<Value>) -> Self {
-		Loader { http, space, to_agent }
+	pub fn new(http: reqwest::Client, space: AddressSpace, origins: &[String], to_agent: mpsc::UnboundedSender<Value>) -> Self {
+		Loader { http, space, origins: origins.into(), locked: Rc::default(), to_agent }
 	}
+
+	/// Set to lock the realm.
+	pub fn locked(&self) -> Rc<Cell<bool>> {
+		self.locked.clone()
+	}
+}
+
+/// Fetches a module, checking each URL on the way to it before requesting it.
+async fn fetch(http: reqwest::Client, mut url: Url, permits: impl Fn(&Url) -> Result<(), String>) -> Result<reqwest::Response, String> {
+	for _ in 0..=10 {
+		permits(&url)?;
+		let response = http.get(url).header("Accept", "text/javascript, */*;q=0.1").send().await.map_err(|e| e.to_string())?;
+		let location = response.headers().get("location").and_then(|value| value.to_str().ok());
+		match location.filter(|_| matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308)) {
+			Some(location) => url = response.url().join(location).map_err(|e| format!("it redirects to {location:?}: {e}"))?,
+			None => return Ok(response),
+		}
+	}
+	Err("too many redirects".into())
 }
 
 fn error(message: String) -> ModuleLoaderError {
@@ -78,12 +106,19 @@ impl ModuleLoader for Loader {
 			"http" | "https" => {
 				let http = self.http.clone();
 				let space = self.space;
+				let origins = self.locked.get().then(|| self.origins.clone());
+				let permits = move |url: &Url| {
+					let origin = url.origin().ascii_serialization();
+					if origins.as_ref().is_some_and(|origins| !origins.contains(&origin)) {
+						return Err(format!("a running script can't import from {origin}"));
+					}
+					crate::reach::permits(space, url)
+				};
 				let to_agent = self.to_agent.clone();
 				let specifier = specifier.clone();
 				ModuleLoadResponse::Async(Box::pin(async move {
 					let failed = |reason: String| error(format!("Failed to fetch {specifier}: {reason}"));
-					crate::reach::permits(space, &specifier).map_err(failed)?;
-					let response = http.get(specifier.as_str()).header("Accept", "text/javascript, */*;q=0.1").send().await.map_err(|e| failed(e.to_string()))?;
+					let response = fetch(http, specifier.clone(), permits).await.map_err(failed)?;
 					if !response.status().is_success() {
 						return Err(failed(format!("status {}", response.status())));
 					}
