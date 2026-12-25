@@ -1,0 +1,60 @@
+{
+	"description": "Which scripts share storage, locks and broadcast channels. Each case lists realms, each a `script` URL running for a `resource` URL. Realms share exactly when they're in the same `shared` group, given as indices into `realms`; every realm is in one group.",
+	"cases": [
+		{
+			"name": "a service's own scripts share, across its resources",
+			"realms": [
+				{ "resource": "https://a.example/one", "script": "https://a.example/x.js" },
+				{ "resource": "https://a.example/two", "script": "https://a.example/y.js" }
+			],
+			"shared": [[0, 1]]
+		},
+		{
+			"name": "a script from another origin doesn't share with the service's own",
+			"realms": [
+				{ "resource": "https://a.example/one", "script": "https://a.example/x.js" },
+				{ "resource": "https://a.example/one", "script": "https://cdn.example/x.js" },
+				{ "resource": "https://a.example/one", "script": "https://other.example/x.js" }
+			],
+			"shared": [[0], [1], [2]]
+		},
+		{
+			"name": "scripts from the same other origin share, for resources of one origin only",
+			"realms": [
+				{ "resource": "https://a.example/one", "script": "https://cdn.example/x.js" },
+				{ "resource": "https://a.example/two", "script": "https://cdn.example/y.js" },
+				{ "resource": "https://b.example/one", "script": "https://cdn.example/x.js" },
+				{ "resource": "https://cdn.example/one", "script": "https://cdn.example/x.js" }
+			],
+			"shared": [[0, 1], [2], [3]]
+		},
+		{
+			"name": "origins include the scheme and port",
+			"realms": [
+				{ "resource": "https://a.example/one", "script": "https://a.example:443/x.js" },
+				{ "resource": "https://a.example/one", "script": "https://a.example/x.js" },
+				{ "resource": "https://a.example/one", "script": "https://a.example:8443/x.js" },
+				{ "resource": "http://a.example/one", "script": "http://a.example/x.js" }
+			],
+			"shared": [[0, 1], [2], [3]]
+		},
+		{
+			"name": "swapping the resource's and the script's origins is a different pair",
+			"realms": [
+				{ "resource": "https://a.example/one", "script": "https://b.example/x.js" },
+				{ "resource": "https://b.example/one", "script": "https://a.example/x.js" }
+			],
+			"shared": [[0], [1]]
+		},
+		{
+			"name": "a data: script has an opaque origin, so it shares only with the same script",
+			"realms": [
+				{ "resource": "https://a.example/one", "script": "data:text/javascript,1" },
+				{ "resource": "https://a.example/two", "script": "data:text/javascript,1" },
+				{ "resource": "https://a.example/one", "script": "data:text/javascript,2" },
+				{ "resource": "https://a.example/one", "script": "https://a.example/x.js" }
+			],
+			"shared": [[0, 1], [2], [3]]
+		}
+	]
+}

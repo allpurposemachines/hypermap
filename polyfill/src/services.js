@@ -1,8 +1,8 @@
 // The user agent's side of the APIs it provides to scripts (#37): Web Locks,
-// BroadcastChannel and storage, scoped to the resource's origin and shared by
-// every page of that origin open in the user agent. Each realm is a client. Its
-// messages are untrusted: ids are its own, and malformed messages are
-// dropped. See spec/realm-protocol.md.
+// BroadcastChannel and storage, shared by every realm of the same scope (see
+// scopeOf) open in the user agent. Each realm is a client. Its messages are
+// untrusted: ids are its own, and malformed messages are dropped. See
+// spec/realm-protocol.md.
 
 const isId = (value) => Number.isSafeInteger(value) && value >= 0;
 const modes = new Set(['exclusive', 'shared']);
@@ -27,11 +27,24 @@ const isJsonValue = (value, seen = new Set()) => {
 	return ok;
 };
 
+// A URL's origin, or null if it's opaque (as a data: URL's is) or there's no
+// URL.
+export const originOf = (url) => {
+	const origin = url ? new URL(url).origin : 'null';
+	return origin === 'null' ? null : origin;
+};
+
+// What a script shares storage, locks and channels with: other scripts from
+// its origin, running for resources of one origin. So a service's own scripts
+// share, and a third party's get nothing of the service's. An opaque origin
+// is no other script's, so such a script shares only with itself.
+export const scopeOf = (resourceURL, scriptURL) => `${originOf(resourceURL)} ${originOf(scriptURL) ?? scriptURL}`;
+
 // Strings compare by UTF-16 code units, as IndexedDB keys do; JavaScript's
 // < already does.
 const byKey = ([a], [b]) => (a < b ? -1 : a > b ? 1 : 0);
 
-// What an entry counts against its origin's quota: its key and its value's
+// What an entry counts against its scope's quota: its key and its value's
 // JSON text, in code units.
 const sizeOf = (key, value) => key.length + JSON.stringify(value).length;
 
@@ -42,7 +55,7 @@ export const memoryStore = () => ({
 });
 
 // A store in the embedding page's IndexedDB, one record per entry, keyed by
-// [origin, area, key].
+// [scope, area, key].
 export const indexedDBStore = (indexedDB, name = 'hypermap-script-storage') => {
 	let database;
 	const open = () => {
@@ -59,23 +72,23 @@ export const indexedDBStore = (indexedDB, name = 'hypermap-script-storage') => {
 		request.onerror = () => reject(request.error);
 	});
 	return {
-		async load(origin) {
+		async load(scope) {
 			const store = (await open()).transaction('entries').objectStore('entries');
-			const range = IDBKeyRange.bound([origin], [origin, []]);
+			const range = IDBKeyRange.bound([scope], [scope, []]);
 			const [keys, values] = await Promise.all([done(store.getAllKeys(range)), done(store.getAll(range))]);
 			return keys.map(([, area, key], index) => [area, key, values[index]]);
 		},
 		// Writes are queued in order; IndexedDB runs overlapping readwrite
 		// transactions in the order they were made.
-		write(origin, { method, area, key, value }) {
+		write(scope, { method, area, key, value }) {
 			open().then((db) => {
 				const store = db.transaction('entries', 'readwrite').objectStore('entries');
 				if (method === 'set') {
-					store.put(value, [origin, area, key]);
+					store.put(value, [scope, area, key]);
 				} else if (method === 'delete') {
-					store.delete([origin, area, key]);
+					store.delete([scope, area, key]);
 				} else {
-					store.delete(IDBKeyRange.bound([origin, area], [origin, area, []]));
+					store.delete(IDBKeyRange.bound([scope, area], [scope, area, []]));
 				}
 			}).catch((error) => console.log('Hypermap storage:', error));
 		},
@@ -100,19 +113,19 @@ export const defaultStore = () => {
 
 export class ScriptServices {
 	#limit;
-	// origin -> name -> { held: [lock], queue: [lock] }
+	// scope -> name -> { held: [lock], queue: [lock] }
 	#locks = new Map();
-	// origin -> name -> Set of { client, channelId }
+	// scope -> name -> Set of { client, channelId }
 	#channels = new Map();
 	#nextClient = 0;
-	// origin -> { data: area -> key -> value, used, ready }, shared by
+	// scope -> { data: area -> key -> value, used, ready }, shared by
 	// services with the same store
 	#storage;
 	#store;
 	#quota;
 
 	// limit caps each realm's locks (held or queued) and open channels;
-	// quota caps each origin's storage, kept in store.
+	// quota caps each scope's storage, kept in store.
 	constructor({ limit = 1000, quota = 5_000_000, store = memoryStore() } = {}) {
 		this.#limit = limit;
 		this.#quota = quota;
@@ -130,8 +143,8 @@ export class ScriptServices {
 
 	// A realm's handle: receive() takes its messages, returning whether they
 	// were for these services, and close() releases everything it holds.
-	connect(origin, send) {
-		const client = { id: `client-${this.#nextClient++}`, origin, send, locks: new Map(), channels: new Map(), closed: false };
+	connect(scope, send) {
+		const client = { id: `client-${this.#nextClient++}`, scope, send, locks: new Map(), channels: new Map(), closed: false };
 		return {
 			receive: (message) => this.#receive(client, message),
 			close: () => this.#close(client),
@@ -162,7 +175,7 @@ export class ScriptServices {
 				break;
 			case 'lock-query':
 				if (isId(message.queryId)) {
-					client.send({ type: 'lock-snapshot', queryId: message.queryId, ...this.#snapshot(client.origin) });
+					client.send({ type: 'lock-snapshot', queryId: message.queryId, ...this.#snapshot(client.scope) });
 				}
 				break;
 			case 'channel-open':
@@ -187,11 +200,11 @@ export class ScriptServices {
 
 	// -- Locks -------------------------------------------------------------------
 
-	#state(origin, name) {
-		if (!this.#locks.has(origin)) {
-			this.#locks.set(origin, new Map());
+	#state(scope, name) {
+		if (!this.#locks.has(scope)) {
+			this.#locks.set(scope, new Map());
 		}
-		const byName = this.#locks.get(origin);
+		const byName = this.#locks.get(scope);
 		if (!byName.has(name)) {
 			byName.set(name, { held: [], queue: [] });
 		}
@@ -207,7 +220,7 @@ export class ScriptServices {
 			client.send({ type: 'lock-unavailable', lockId });
 			return;
 		}
-		const state = this.#state(client.origin, name);
+		const state = this.#state(client.scope, name);
 		const lock = { client, lockId, name, mode };
 		if (steal) {
 			for (const held of state.held.splice(0)) {
@@ -237,24 +250,24 @@ export class ScriptServices {
 			return;
 		}
 		client.locks.delete(lockId);
-		const state = this.#state(client.origin, lock.name);
+		const state = this.#state(client.scope, lock.name);
 		state.held = state.held.filter((held) => held !== lock);
 		state.queue = state.queue.filter((queued) => queued !== lock);
-		this.#process(client.origin, lock.name);
+		this.#process(client.scope, lock.name);
 	}
 
 	// Only a request still waiting can be aborted; a granted one is released.
 	#abort(client, lockId) {
 		const lock = client.locks.get(lockId);
-		const state = lock && this.#state(client.origin, lock.name);
+		const state = lock && this.#state(client.scope, lock.name);
 		if (state?.queue.includes(lock)) {
 			this.#release(client, lockId);
 		}
 	}
 
 	// Grants queued requests, in order, while they can be.
-	#process(origin, name) {
-		const state = this.#state(origin, name);
+	#process(scope, name) {
+		const state = this.#state(scope, name);
 		while (state.queue.length > 0) {
 			const next = state.queue[0];
 			const free = state.held.length === 0 || (next.mode === 'shared' && state.held.every((lock) => lock.mode === 'shared'));
@@ -265,14 +278,14 @@ export class ScriptServices {
 			this.#grant(state, next);
 		}
 		if (state.held.length === 0 && state.queue.length === 0) {
-			this.#locks.get(origin).delete(name);
+			this.#locks.get(scope).delete(name);
 		}
 	}
 
-	#snapshot(origin) {
+	#snapshot(scope) {
 		const held = [];
 		const pending = [];
-		for (const state of this.#locks.get(origin)?.values() ?? []) {
+		for (const state of this.#locks.get(scope)?.values() ?? []) {
 			held.push(...state.held.map(({ name, mode, client }) => ({ name, mode, clientId: client.id })));
 			pending.push(...state.queue.map(({ name, mode, client }) => ({ name, mode, clientId: client.id })));
 		}
@@ -285,10 +298,10 @@ export class ScriptServices {
 		if (!isId(channelId) || typeof name !== 'string' || client.channels.has(channelId) || client.channels.size >= this.#limit) {
 			return;
 		}
-		if (!this.#channels.has(client.origin)) {
-			this.#channels.set(client.origin, new Map());
+		if (!this.#channels.has(client.scope)) {
+			this.#channels.set(client.scope, new Map());
 		}
-		const byName = this.#channels.get(client.origin);
+		const byName = this.#channels.get(client.scope);
 		if (!byName.has(name)) {
 			byName.set(name, new Set());
 		}
@@ -297,14 +310,14 @@ export class ScriptServices {
 		client.channels.set(channelId, end);
 	}
 
-	// Delivers to every other open channel of the same name and origin, in
+	// Delivers to every other open channel of the same name and scope, in
 	// any realm, as BroadcastChannel does.
 	#post(client, { channelId, data }) {
 		const from = isId(channelId) && client.channels.get(channelId);
 		if (!from || data === undefined) {
 			return;
 		}
-		for (const end of this.#channels.get(client.origin)?.get(from.name) ?? []) {
+		for (const end of this.#channels.get(client.scope)?.get(from.name) ?? []) {
 			if (end !== from) {
 				end.client.send({ type: 'channel-message', channelId: end.channelId, data });
 			}
@@ -317,37 +330,37 @@ export class ScriptServices {
 			return;
 		}
 		client.channels.delete(channelId);
-		const ends = this.#channels.get(client.origin)?.get(end.name);
+		const ends = this.#channels.get(client.scope)?.get(end.name);
 		ends?.delete(end);
 		if (ends?.size === 0) {
-			this.#channels.get(client.origin).delete(end.name);
+			this.#channels.get(client.scope).delete(end.name);
 		}
 	}
 
 	// -- Storage -----------------------------------------------------------------
 
-	// Requests for an origin are served in order, once its entries are
+	// Requests for a scope are served in order, once its entries are
 	// loaded from the store.
 	#storageRequest(client, request) {
-		let state = this.#storage.get(client.origin);
+		let state = this.#storage.get(client.scope);
 		if (!state) {
 			state = { data: new Map(), used: 0 };
-			state.ready = Promise.resolve(this.#store.load(client.origin)).then((entries) => {
+			state.ready = Promise.resolve(this.#store.load(client.scope)).then((entries) => {
 				for (const [area, key, value] of entries) {
 					this.#put(state, area, key, value);
 				}
 			}, (error) => console.log('Hypermap storage:', error));
-			this.#storage.set(client.origin, state);
+			this.#storage.set(client.scope, state);
 		}
 		state.ready = state.ready.then(() => {
-			const answer = this.#serve(client.origin, state, request);
+			const answer = this.#serve(client.scope, state, request);
 			if (!client.closed) {
 				client.send({ type: 'storage-result', requestId: request.requestId, ...answer });
 			}
 		});
 	}
 
-	#serve(origin, state, { method, area, key, value }) {
+	#serve(scope, state, { method, area, key, value }) {
 		const error = (name, message) => ({ error: { name, message } });
 		if (!storageMethods.has(method)) {
 			return error('NotSupportedError', `Unknown storage method ${String(method)}`);
@@ -373,7 +386,7 @@ export class ScriptServices {
 			case 'set': {
 				const before = entries?.has(key) ? sizeOf(key, entries.get(key)) : 0;
 				if (state.used - before + sizeOf(key, value) > this.#quota) {
-					return error('QuotaExceededError', 'The origin\'s storage quota is used up');
+					return error('QuotaExceededError', 'The scope\'s storage quota is used up');
 				}
 				this.#put(state, area, key, value);
 				break;
@@ -392,7 +405,7 @@ export class ScriptServices {
 				state.data.delete(area);
 				break;
 		}
-		this.#store.write(origin, { method, area, key, value });
+		this.#store.write(scope, { method, area, key, value });
 		return {};
 	}
 

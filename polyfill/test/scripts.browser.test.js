@@ -270,7 +270,8 @@ describe('scripts in sandboxes', () => {
 			};
 			request.onerror = () => reject(request.error);
 		});
-		expect(records).toContainEqual([new URL(script).origin, 'default', key]);
+		const { origin } = new URL(script);
+		expect(records).toContainEqual([`${origin} ${origin}`, 'default', key]);
 	});
 
 	it('are stopped and their sandboxes removed on navigation and close', async () => {

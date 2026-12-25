@@ -2677,6 +2677,7 @@ version = "0.1.0"
 dependencies = [
  "indexmap",
  "serde_json",
+ "sha2",
  "tokio",
  "url",
 ]

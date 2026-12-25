@@ -7,7 +7,7 @@ import { addTap } from './observer.js';
 import { parsePointer } from './pointer.js';
 import { HypermapList, HypermapMap } from './nodes.js';
 import { describeError } from './sandbox/runtime.js';
-import { ScriptServices } from './services.js';
+import { ScriptServices, scopeOf } from './services.js';
 import { Upstream } from './sync.js';
 
 // How long a sandbox gets to run its scripts' abort handlers before it's
@@ -69,8 +69,8 @@ export class ScriptHost {
 
 	#services;
 
-	// services provides locks and broadcast channels; pages sharing one share
-	// them, by origin.
+	// services provides locks, broadcast channels and storage; pages sharing
+	// one share them, by scope.
 	constructor(hypermap, { createRealm, services = new ScriptServices(), onError = () => {}, eventTimeout = 5000, activationTimeout = 5000 }) {
 		this.#services = services;
 		this.#hypermap = hypermap;
@@ -167,8 +167,7 @@ export class ScriptHost {
 				destroy();
 				throw new DOMException('The scripts were stopped', 'AbortError');
 			}
-			const origin = this.#hypermap.url ? new URL(this.#hypermap.url).origin : 'null';
-			realm.services = this.#services.connect(origin, (message) => port.postMessage(message));
+			realm.services = this.#services.connect(scopeOf(this.#hypermap.url, url), (message) => port.postMessage(message));
 			port.onmessage = (event) => this.#fromRealm(realm, event.data);
 			try {
 				await new Promise((resolve, reject) => {

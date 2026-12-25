@@ -170,6 +170,22 @@ fn following() {
 }
 
 #[test]
+fn sharing() {
+	use mech_core::services::scope_of;
+
+	let mut report = Report(vec![]);
+	for case in cases("scope.json") {
+		let mut groups: indexmap::IndexMap<String, Vec<usize>> = indexmap::IndexMap::new();
+		for (index, realm) in case["realms"].as_array().unwrap().iter().enumerate() {
+			let url = |key: &str| Url::parse(realm[key].as_str().unwrap()).unwrap();
+			groups.entry(scope_of(&url("resource"), &url("script"))).or_default().push(index);
+		}
+		report.check(case["name"].as_str().unwrap(), &json!(groups.into_values().collect::<Vec<_>>()), &case["shared"]);
+	}
+	report.finish("scope");
+}
+
+#[test]
 fn storage() {
 	use std::cell::RefCell;
 	use std::collections::HashMap;
@@ -186,7 +202,7 @@ fn storage() {
 		type Answers = Rc<RefCell<Vec<Value>>>;
 		let mut realms: HashMap<String, (ServiceClient, Answers)> = HashMap::new();
 		for (index, step) in case["steps"].as_array().unwrap().iter().enumerate() {
-			let origin = step.get("origin").and_then(Value::as_str).unwrap_or("https://a.example").to_string();
+			let origin = step.get("scope").and_then(Value::as_str).unwrap_or("https://a.example").to_string();
 			let (client, answers) = realms.entry(origin.clone()).or_insert_with(|| {
 				let answers = Rc::new(RefCell::new(vec![]));
 				let sink = answers.clone();

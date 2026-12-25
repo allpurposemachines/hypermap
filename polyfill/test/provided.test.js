@@ -1,7 +1,7 @@
 // The APIs the user agent provides to scripts over the port (#37):
-// navigator.locks and BroadcastChannel, scoped to the resource's origin and
-// shared by every page of that origin open in the user agent. Real sandbox
-// runtimes in process, each with its own global object.
+// navigator.locks, BroadcastChannel and storage, shared by scripts of one
+// origin running for resources of one origin. Real sandbox runtimes in
+// process, each with its own global object.
 import { describe, expect, it, vi } from 'vitest';
 import { Hypermap, HypermapNode } from '../src/index.js';
 import { setUrl } from '../src/hypermap.js';
@@ -369,15 +369,35 @@ describe('storage', () => {
 		expect(elsewhere).toBeUndefined();
 	});
 
+	it('is separate for scripts from other origins, along with locks and channels', async () => {
+		const services = new ScriptServices();
+		const heard = [];
+		await page(services, origin(), async (g) => {
+			new g.BroadcastChannel('news').onmessage = (event) => heard.push(event.data);
+			await g.storage.set('token', 'secret');
+			await g.navigator.locks.request('r', () => new Promise(() => {}));
+		});
+		let seen;
+		await page(services, origin(), async (g) => {
+			new g.BroadcastChannel('news').postMessage('from a third party');
+			seen = [await g.storage.get('token'), await g.navigator.locks.request('r', { ifAvailable: true }, (lock) => lock !== null)];
+		}, { scriptURL: 'https://cdn.example/widget.js' });
+		await until(() => seen);
+		expect(seen).toEqual([undefined, true]);
+		await tick();
+		expect(heard).toEqual([]);
+	});
+
 	it('keeps what the store keeps, across user agents', async () => {
 		const records = new Map();
 		const store = {
-			load: async (origin) => [...records].filter(([key]) => key.startsWith(`${origin} `)).map(([key, value]) => [...key.split(' ').slice(1), value]),
-			write: (origin, { method, area, key, value }) => {
+			load: async (scope) => [...records.values()].filter((record) => record[0] === scope).map((record) => record.slice(1)),
+			write: (scope, { method, area, key, value }) => {
+				const id = JSON.stringify([scope, area, key]);
 				if (method === 'set') {
-					records.set(`${origin} ${area} ${key}`, value);
+					records.set(id, [scope, area, key, value]);
 				} else if (method === 'delete') {
-					records.delete(`${origin} ${area} ${key}`);
+					records.delete(id);
 				}
 			},
 		};

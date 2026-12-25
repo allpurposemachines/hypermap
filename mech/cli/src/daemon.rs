@@ -31,7 +31,7 @@ struct Daemon {
 	tabs: RefCell<Vec<Tab>>,
 	http: Rc<Http>,
 	realms: Rc<V8RealmHost>,
-	// Shared by every tab, so scripts share locks and channels by origin.
+	// Shared by every tab, so scripts share locks and channels across them.
 	options: PageOptions,
 	shutdown: Notify,
 }

@@ -1,7 +1,8 @@
 // The APIs the user agent provides to scripts (#37), in the realm: the Web
 // Locks API (navigator.locks), BroadcastChannel, and storage with the shape
 // of the KV Storage proposal (storage and StorageArea), carried over the
-// realm's port. The user agent scopes them to the resource's origin.
+// realm's port. The user agent scopes them to the resource's origin and the
+// script's.
 // Messages are JSON, so BroadcastChannel and storage carry JSON values.
 
 const token = Symbol('provided');

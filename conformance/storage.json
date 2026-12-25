@@ -1,5 +1,5 @@
 {
-	"description": "The user agent's side of script storage: `storage` requests (see spec/realm-protocol.md) and what each answers. Each case starts with empty storage and a quota of `quota` per origin. A step sends `request` (without `type` and `requestId`) from a realm of `origin` (default https://a.example), and expects the answer's `value` (absent when the step has none), or `error`, a DOMException name. `ignored: true` means the request is malformed and gets no answer at all.",
+	"description": "The user agent's side of script storage: `storage` requests (see spec/realm-protocol.md) and what each answers. Each case starts with empty storage and a quota of `quota` per scope. A step sends `request` (without `type` and `requestId`) from a realm of scope `scope` (default https://a.example), and expects the answer's `value` (absent when the step has none), or `error`, a DOMException name. `ignored: true` means the request is malformed and gets no answer at all.",
 	"quota": 100,
 	"cases": [
 		{
@@ -39,24 +39,24 @@
 			]
 		},
 		{
-			"name": "keeps origins apart",
+			"name": "keeps scopes apart",
 			"steps": [
 				{ "request": { "method": "set", "area": "default", "key": "k", "value": "a" } },
-				{ "origin": "https://b.example", "request": { "method": "get", "area": "default", "key": "k" } },
-				{ "origin": "https://b.example", "request": { "method": "keys", "area": "default" }, "value": [] },
-				{ "origin": "https://b.example", "request": { "method": "set", "area": "default", "key": "k", "value": "b" } },
+				{ "scope": "https://b.example", "request": { "method": "get", "area": "default", "key": "k" } },
+				{ "scope": "https://b.example", "request": { "method": "keys", "area": "default" }, "value": [] },
+				{ "scope": "https://b.example", "request": { "method": "set", "area": "default", "key": "k", "value": "b" } },
 				{ "request": { "method": "get", "area": "default", "key": "k" }, "value": "a" }
 			]
 		},
 		{
-			"name": "limits each origin to its quota, counting keys and values as JSON text in code units",
+			"name": "limits each scope to its quota, counting keys and values as JSON text in code units",
 			"steps": [
 				{ "request": { "method": "set", "area": "default", "key": "aaaa", "value": "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123" } },
 				{ "request": { "method": "set", "area": "default", "key": "b", "value": 1 }, "error": "QuotaExceededError" },
 				{ "request": { "method": "get", "area": "default", "key": "b" } },
 				{ "request": { "method": "set", "area": "default", "key": "aaaa", "value": "short" } },
 				{ "request": { "method": "set", "area": "other", "key": "b", "value": 1 } },
-				{ "origin": "https://b.example", "request": { "method": "set", "area": "default", "key": "aaaa", "value": "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123" } }
+				{ "scope": "https://b.example", "request": { "method": "set", "area": "default", "key": "aaaa", "value": "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123" } }
 			]
 		},
 		{
