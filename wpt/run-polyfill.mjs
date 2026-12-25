@@ -62,6 +62,7 @@ for (const [bucket, { paths }] of Object.entries(manifest.buckets)) {
 			const source = readFileSync(path, 'utf8');
 			if (!forRealms(source)) continue;
 			const test = relative(checkout, path);
+			if (test in (manifest.skip ?? {})) continue;
 			const variants = meta(source, 'variant');
 			for (const variant of variants.length ? variants : ['']) {
 				if (!(test + variant).includes('.h2.') && !variant.includes('wpt_flags=h2')) tests.set(test + variant, bucket);

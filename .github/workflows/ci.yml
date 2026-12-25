@@ -1,0 +1,114 @@
+# Tests every package on each push to main and each pull request. It deploys
+# nothing: Cloudflare Pages builds the website itself, and packages are
+# released by hand. Actions are pinned to commits, not tags.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NODE_VERSION: 26
+
+jobs:
+  polyfill:
+    name: Polyfill (${{ matrix.project }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [node, chromium, firefox, webkit]
+    defaults:
+      run:
+        working-directory: polyfill
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: polyfill/package-lock.json
+      - run: npm ci
+      - name: Install the browser
+        if: matrix.project != 'node'
+        run: npx playwright install --with-deps ${{ matrix.project }}
+      - run: npx vitest run --project ${{ matrix.project }}
+
+  example-server:
+    name: Example server
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: example_server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: example_server/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - name: Check that the worker builds for deployment
+        run: npx wrangler deploy --dry-run
+
+  mech:
+    name: Mech
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      # Pinned, so a new Rust release can't fail CI with new lints.
+      RUSTUP_TOOLCHAIN: 1.100.1
+      CARGO_INCREMENTAL: 0
+    defaults:
+      run:
+        working-directory: mech
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: mech
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace --no-fail-fast
+
+  site:
+    name: Spec and website
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: www/package-lock.json
+      # On its own, because Bikeshed warns when it has no data yet.
+      - name: Fetch Bikeshed's reference data
+        run: uv tool run --python 3.13 bikeshed@8.0.3 update
+      - name: Build the spec, failing on warnings
+        run: make -B -C spec BIKESHED="uv tool run --python 3.13 bikeshed@8.0.3 --die-on=warning"
+      - run: npm ci
+        working-directory: www
+      - run: npx eleventy
+        working-directory: www

@@ -12,6 +12,7 @@
 // realm itself doesn't have: GLOBAL, and a location (realms have none, by
 // design) holding the test's URL, which WPT's helpers read variants from.
 
+// How long a file gets, unless the resource says otherwise, in `timeout`.
 const TIMEOUT = 20_000;
 
 const load = async (url) => {
@@ -54,7 +55,8 @@ export const start = async (h) => {
 			report(result);
 		}
 	};
-	setTimeout(() => finish({ status: 'TIMEOUT', message: `No result after ${TIMEOUT} ms`, tests: [] }), TIMEOUT);
+	const timeout = h.root.at('timeout')?.value ?? TIMEOUT;
+	setTimeout(() => finish({ status: 'TIMEOUT', message: `No result after ${timeout} ms`, tests: [] }), timeout);
 	try {
 		const source = await load(test);
 		globalThis.GLOBAL = { isWindow: () => false, isWorker: () => true, isShadowRealm: () => false };

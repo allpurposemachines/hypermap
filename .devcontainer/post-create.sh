@@ -5,7 +5,7 @@ set -euo pipefail
 cd /workspaces/hypermap
 
 # Volumes mounted inside the workspace are created root-owned.
-sudo chown vscode:vscode mech_posix/target www/node_modules polyfill/node_modules example_server/node_modules
+sudo chown vscode:vscode mech/target www/node_modules polyfill/node_modules example_server/node_modules
 
 # VS Code copies the host's ~/.gitconfig in, which may point git's GitHub
 # credential helper at a host-only gh path. Re-point it at this container's gh.

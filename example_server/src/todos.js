@@ -1,6 +1,7 @@
 // The todo service from the "Converting an API" guide. Each list is a
 // Durable Object, reached by an unguessable URL: whoever has the URL can use
-// the list, and there are no accounts or cookies.
+// the list, and there are no accounts or cookies. Lists that go unchanged for
+// LIST_LIFETIME_SECONDS are deleted.
 import { DurableObject } from 'cloudflare:workers';
 import { Hono } from 'hono';
 import { fields, hypermap, link, randomId } from './hypermap.js';
@@ -26,7 +27,16 @@ const invalid = (todo) => {
 
 export class TodoList extends DurableObject {
 	async create() {
-		await this.ctx.storage.put('todos', []);
+		await this.#save([]);
+	}
+
+	async #save(todos) {
+		await this.ctx.storage.put('todos', todos);
+		await this.ctx.storage.setAlarm(Date.now() + this.env.LIST_LIFETIME_SECONDS * 1000);
+	}
+
+	async alarm() {
+		await this.ctx.storage.deleteAll();
 	}
 
 	// Null if the list was never created.
@@ -43,7 +53,7 @@ export class TodoList extends DurableObject {
 			return { error };
 		}
 		todos.push(todo);
-		await this.ctx.storage.put('todos', todos);
+		await this.#save(todos);
 		return { todo };
 	}
 
@@ -64,13 +74,13 @@ export class TodoList extends DurableObject {
 			return { error, status: 422 };
 		}
 		todos[index] = todo;
-		await this.ctx.storage.put('todos', todos);
+		await this.#save(todos);
 		return { todo };
 	}
 
 	async remove(id) {
 		const todos = await this.todos();
-		await this.ctx.storage.put('todos', todos.filter((todo) => todo.id !== id));
+		await this.#save(todos.filter((todo) => todo.id !== id));
 	}
 }
 
@@ -83,10 +93,12 @@ const newTodo = (list, values = {}) => ({
 	dueAt: values.dueAt ?? '',
 });
 
-const update = (list, todo) => ({
+// values are what the client sent, if it's being asked to try again. Only the
+// form's own fields are used: a # from the client would change the control.
+const update = (list, todo, values = {}) => ({
 	'#': { href: itemPath(list, todo.id), method: 'PATCH' },
-	title: todo.title,
-	completed: todo.completed,
+	title: values.title ?? todo.title,
+	completed: values.completed ?? todo.completed,
 });
 
 export const todos = new Hono();
@@ -96,6 +108,12 @@ const stub = (c) => c.env.TODO_LISTS.getByName(c.req.param('list'));
 const notFound = (c) => hypermap(c, { error: 'No such todo list', home: link('/') }, 404);
 
 todos.post('/todos/', async (c) => {
+	// Anyone can create lists, so each address can only create so many a minute.
+	const { success } = await c.env.NEW_LISTS.limit({ key: c.req.header('CF-Connecting-IP') ?? 'unknown' });
+	if (!success) {
+		c.header('Retry-After', '60');
+		return hypermap(c, { error: 'Too many new lists. Try again in a minute', home: link('/') }, 429);
+	}
 	const list = randomId(18);
 	await c.env.TODO_LISTS.getByName(list).create();
 	return c.redirect(listPath(list), 303);
@@ -154,7 +172,7 @@ todos.patch('/todos/:list/:id/', withTodo(async (c, list, todo) => {
 	const values = await fields(c);
 	const { error, status } = await stub(c).update(todo.id, values);
 	if (error) {
-		return hypermap(c, { error, todo: link(itemPath(list, todo.id)), update: { ...update(list, todo), ...values } }, status);
+		return hypermap(c, { error, todo: link(itemPath(list, todo.id)), update: update(list, todo, values) }, status);
 	}
 	return c.redirect(itemPath(list, todo.id), 303);
 }));

@@ -38,7 +38,7 @@ at `/workspaces/hypermap`, so they resume across rebuilds too. The host's own
 `~/.claude` isn't shared, because its sessions are keyed by macOS paths.
 
 Named Docker volumes hold caches, which are fast on macOS and safe to delete:
-the Cargo registry, `mech_posix/target`, each package's `node_modules`, and
+the Cargo registry, `mech/target`, each package's `node_modules`, and
 Playwright's browsers.
 
 ## Jujutsu

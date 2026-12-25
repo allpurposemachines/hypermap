@@ -14,8 +14,13 @@ use mech_realm_v8::V8RealmHost;
 use serde_json::{Value, json};
 use url::Url;
 
+/// At most this many files at once, or one per core if there are fewer.
 const PARALLEL: usize = 8;
-const TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a file gets. The slowest generate RSA keys, which takes most of a
+/// minute on a small machine.
+const TIMEOUT: Duration = Duration::from_secs(90);
+/// How long a file gets if it isn't expected to finish.
+const SHORT_TIMEOUT: Duration = Duration::from_secs(20);
 
 fn wpt_dir() -> PathBuf {
 	Path::new(env!("CARGO_MANIFEST_DIR")).join("../../wpt")
@@ -69,6 +74,9 @@ fn tests(manifest: &Value) -> Vec<(String, String)> {
 					&& for_realms(&source)
 				{
 					let relative = path.strip_prefix(&checkout).unwrap().to_string_lossy().into_owned();
+					if manifest["skip"].get(&relative).is_some() {
+						continue;
+					}
 					let variants = meta(&source, "variant");
 					let variants = if variants.is_empty() { vec![String::new()] } else { variants };
 					tests.extend(
@@ -88,10 +96,10 @@ fn tests(manifest: &Value) -> Vec<(String, String)> {
 }
 
 /// Runs one test file in a fresh page, so in fresh realms.
-async fn run(server: &Url, test: &str) -> Value {
+async fn run(server: &Url, test: &str, timeout: Duration) -> Value {
 	let script = server.join(&test.replacen(".any.js", ".any.hypermap.js", 1)).unwrap();
 	let url = server.join(&test.replacen(".any.js", ".any.resource", 1)).unwrap();
-	let resource = parse_resource(&json!({ "#": { "scripts": [script.as_str()] } }).to_string(), &url).unwrap();
+	let resource = parse_resource(&json!({ "#": { "scripts": [script.as_str()] }, "timeout": timeout.as_millis() as u64 }).to_string(), &url).unwrap();
 	// WPT's WebSocket servers listen on their own ports.
 	let sockets = ["ws", "wss"].map(|scheme| format!("{scheme}://{}:{}", server.host_str().unwrap(), if scheme == "ws" { 8002 } else { 8003 })).to_vec();
 	let page = Page::new(resource, url, Rc::new(V8RealmHost::new().also_reaching(sockets)), PageOptions::default());
@@ -99,7 +107,7 @@ async fn run(server: &Url, test: &str) -> Value {
 	let seen = errors.clone();
 	page.set_error_handler(Box::new(move |error| seen.borrow_mut().push(error.message)));
 	page.start_scripts().await;
-	let result = tokio::time::timeout(TIMEOUT, async {
+	let result = tokio::time::timeout(timeout + Duration::from_secs(10), async {
 		loop {
 			if let Some(result) = page.source("/result") {
 				return result;
@@ -147,14 +155,15 @@ fn main() {
 
 	let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
 	let results: Vec<(String, String, Value)> = tokio::task::LocalSet::new().block_on(&runtime, async {
-		let semaphore = Rc::new(tokio::sync::Semaphore::new(PARALLEL));
+		let semaphore = Rc::new(tokio::sync::Semaphore::new(std::thread::available_parallelism().map_or(PARALLEL, |cores| cores.get().min(PARALLEL))));
 		let mut handles = vec![];
 		for (bucket, test) in tests {
 			let semaphore = semaphore.clone();
 			let server = server.clone();
+			let timeout = if expectations.get(&test) == Some(&json!(false)) { SHORT_TIMEOUT } else { TIMEOUT };
 			handles.push(tokio::task::spawn_local(async move {
 				let _permit = semaphore.acquire().await.unwrap();
-				let result = run(&server, &test).await;
+				let result = run(&server, &test, timeout).await;
 				(bucket, test, result)
 			}));
 		}

@@ -9,6 +9,7 @@
 - **Sandbox bundle**: after changing anything the sandbox runtime imports, run `npm run build` in `polyfill/` (a test fails if `src/sandbox/bundle.js` is stale); Mech builds the same bundle in, so rebuild Mech after it changes
 - **Mech**: `cd mech && cargo test` (the conformance suite, V8 realms, hostile realms, and the binary end to end); `cargo build --release` for the `mech` binary. Crates must be at least two weeks old: pin newer ones with `cargo update -p <crate> --precise <version>`
 - **Web platform tests**: `wpt/run.sh` runs WPT in Mech's realms (`wpt/run.sh chromium` and so on for the polyfill), and fails on any change from `wpt/expectations/`; `--update` accepts the new results. After changing what realms provide, run it and commit the expectations. See `wpt/README.md`
+- **CI**: GitHub Actions runs the tests above, clippy, and the spec and website builds on every push to `main` and every pull request (`.github/workflows/ci.yml`, and `wpt.yml` for the web platform tests in Mech; the browsers' results depend on the machine's speed, so run those locally). Rust and Bikeshed versions are pinned there, and actions are pinned to commits
 
 ## Spec
 - **Keep the spec in sync**: any change to behaviour or interfaces (polyfill, Mech, the format) updates `spec/index.bs` in the same piece of work, and rebuilds `spec/index.html` with `make` in `spec/` (it must build without warnings). Shortfalls go in `spec/errata.md`; differences between browser engines go in `polyfill/README.md`
@@ -23,7 +24,7 @@
 - **Small, stacked changes**: Prefer several focused changes over one large one. Edit an earlier change with `jj edit <rev>` or fold fixes in with `jj squash --into <rev>`; descendants rebase automatically
 - **Non-interactive only**: Always pass `-m` to `jj describe`, `jj commit`, `jj squash` and `jj split` (with file paths), so no editor opens. Avoid `jj split` without paths, `jj resolve` and `-i` flags
 - **Updating from main**: `jj git fetch && jj rebase -d main@origin`. Conflicts are recorded in the commits instead of stopping the rebase; check `jj log` for conflicted changes and fix them with `jj new <rev>`, edit, `jj squash`
-- **Who pushes where**: Project owners (currently only Daniel Feichtinger) may push straight to `main`; everyone else opens a pull request. Pushing to `main` deploys nothing (there's no CD, and packages are released by hand), but still only push when asked
+- **Who pushes where**: Project owners (currently only Daniel Feichtinger) may push straight to `main`; everyone else opens a pull request. Pushing to `main` deploys the website (Cloudflare Pages builds `www/`, with the spec and explorer), but not the example server or packages, which are released by hand. Only push when asked
 - **Pushing to main** (owners): `jj git fetch`, rebase if `main@origin` moved, then `jj bookmark set main -r @-` and `jj git push --bookmark main`
 - **Pushing for review** (everyone else): Name a bookmark (jj's branch) and push it: `jj bookmark create <name> -r @-` then `jj git push --bookmark <name>` (or `jj git push --change @-` for an auto-named bookmark). Open the PR with `gh pr create --head <name>`. After more edits, `jj bookmark set <name> -r @-` and push again
 - **Mistakes are recoverable**: `jj undo` reverts the last operation; `jj op log` lists every operation for `jj op restore`

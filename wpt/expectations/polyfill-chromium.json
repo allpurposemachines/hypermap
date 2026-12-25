@@ -8036,18 +8036,6 @@
     "Fetch with PUT with body",
     "Fetch with POST with Blob body with mime type"
   ],
-  "fetch/api/basic/response-null-body.any.js": [
-    "Response.body is null for responses with status=204 (method=GET)",
-    "Response.body is null for responses with status=204 (method=POST)",
-    "Response.body is null for responses with status=204 (method=OPTIONS)",
-    "Response.body is null for responses with status=205 (method=GET)",
-    "Response.body is null for responses with status=205 (method=POST)",
-    "Response.body is null for responses with status=205 (method=OPTIONS)",
-    "Response.body is null for responses with status=304 (method=GET)",
-    "Response.body is null for responses with status=304 (method=POST)",
-    "Response.body is null for responses with status=304 (method=OPTIONS)",
-    "Response.body is null for responses with method=HEAD"
-  ],
   "fetch/api/basic/response-url.sub.any.js": [
     "Testing response url getter with http://localhost:8000/ada",
     "Testing response url getter with http://localhost:8000/#",

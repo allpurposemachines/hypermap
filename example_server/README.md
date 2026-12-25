@@ -9,7 +9,8 @@ Example [HyperMap](https://www.hypermap.dev) services, built with
   in a Durable Object: whoever has the URL can use the list, with no accounts
   or cookies. Lists have forms for adding and changing todos, validation
   errors returned as resources with the form to try again, and a script that
-  counts overdue todos.
+  counts overdue todos. Lists are deleted after 30 days without a change, and
+  each address can create only so many a minute.
 - **`/stocks/`**: a market whose prices a script moves, with order controls
   that redirect to an order a script fills.
 - **`/sentiment/`**: a script that rates what the client types, using a
@@ -32,6 +33,16 @@ npm test       # starts the worker in workerd and tests it over HTTP
 
 The tests include the polyfill driving the todo service as a user agent, and
 each script run against the polyfill's model.
+
+## Deploying
+
+```sh
+npx wrangler login
+npm run deploy    # to https://examples.hypermap.dev/
+```
+
+The account and domain are set in `wrangler.jsonc`: change `account_id` and
+`routes` to deploy your own copy.
 
 ## License
 
