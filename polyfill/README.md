@@ -74,6 +74,7 @@ themselves differ:
 | **WebRTC kept from sandboxes** | Yes | 148+ | 26+ |
 | **Sandbox documents** | `about:srcdoc` | `data:` URLs | `data:` URLs |
 | **`location.ancestorOrigins` in a sandbox** | The page's origin, and its ancestors' | The same | The same |
+| **[Observables](https://github.com/WICG/observable): `when()` on nodes and other event targets** | Yes (135+) | No | No |
 
 What the differences mean:
 
@@ -106,6 +107,10 @@ What the differences mean:
   referrer, but only Chromium does, and only for `data:` documents. It
   tells the service nothing new: the page's own requests to it carry the same
   origin in their `Origin` header.
+- **Observables.** Nodes have `when()` where the browser's own event targets
+  do, and it works the same way. It covers events only: changes to data come
+  through `HypermapMutationObserver`. Check for it before using it, in pages
+  and in scripts.
 - **Local networks.** Where browsers ask before a public page talks to local
   or private addresses, a page using the polyfill to reach an intranet service
   triggers that prompt once. Scripts in sandboxes can't reach the local network

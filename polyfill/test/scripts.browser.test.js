@@ -70,6 +70,23 @@ describe('scripts in sandboxes', () => {
 		frame.close();
 	});
 
+	it.runIf('when' in EventTarget.prototype)('can observe events with when()', async () => {
+		const script = await scriptURL(`export const start = (hypermap) => {
+			hypermap.root.at('go').when('use').subscribe((event) => {
+				event.preventDefault();
+				hypermap.root.set('used', event.target.key);
+			});
+		};`);
+		const frame = await openWith({ '#': { scripts: [script] }, go: { '#': { control: true } } });
+		if (!frame.hypermap.root.ready) {
+			await new Promise((resolve) => frame.hypermap.root.addEventListener('ready', resolve, { once: true }));
+		}
+		await frame.hypermap.use('/go');
+		await until(() => frame.hypermap.root.has('used'));
+		expect(frame.hypermap.node('/used').value).toBe('go');
+		frame.close();
+	});
+
 	it('are isolated from the embedding page and have an opaque origin', async () => {
 		const script = await scriptURL(`export const start = (hypermap) => {
 			const check = (fn) => { try { return String(fn()); } catch (error) { return error.name; } };
