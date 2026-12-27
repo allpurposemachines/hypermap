@@ -145,6 +145,20 @@ export class HypermapEventTarget extends EventTarget {
 		}
 	}
 
+	// The browser's own when() would watch the native listeners, which nothing
+	// dispatches to. Browsers without observables have none, so neither do we.
+	when(type, { capture, passive } = {}) {
+		return new Observable((subscriber) => {
+			this.addEventListener(type, (event) => subscriber.next(event), { capture, passive, signal: subscriber.signal });
+		});
+	}
+
+	static {
+		if (typeof EventTarget.prototype.when !== 'function') {
+			delete this.prototype.when;
+		}
+	}
+
 	#remove(type, listener) {
 		listener.removed = true;
 		const list = this.#listeners.get(type);

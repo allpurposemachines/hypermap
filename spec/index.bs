@@ -971,6 +971,11 @@ for the DOM, as do the `capture`, `once`, `passive` and `signal` listener
 options. An exception thrown by a listener is reported and doesn't stop
 dispatch.
 
+Where the platform's {{EventTarget}} has a `when()` method, which returns an
+<a href="https://wicg.github.io/observable/">Observable</a> of a target's
+events, nodes and {{Hypermap}}s MUST support it too, with this dispatch.
+Elsewhere they have no such method, so scripts have to check for it.
+
 Events never cross the boundary of a <a>HyperMap resource</a>, just as DOM
 events do not cross the boundary of an `<iframe>`. A client using a resource
 is in the position of a user clicking a button: it causes events, but it does

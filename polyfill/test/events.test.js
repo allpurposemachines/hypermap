@@ -235,3 +235,63 @@ describe('event dispatch', () => {
 	});
 });
 
+
+// Observables come from the browser: where it has none, nodes have no when(),
+// like every other EventTarget there.
+describe('when()', () => {
+	it('exists only where the platform\'s own EventTargets have it', () => {
+		expect(typeof new HypermapMap().when).toBe(typeof new EventTarget().when);
+	});
+
+	describe.runIf('when' in EventTarget.prototype)('with observables', () => {
+		it('observes events on a node and those bubbling to it', () => {
+			const { root, c } = tree();
+			const seen = [];
+			root.when('x').subscribe((event) => seen.push([event.target, event.currentTarget]));
+			root.dispatchEvent(new Event('x'));
+			c.dispatchEvent(new Event('x', { bubbles: true }));
+			c.dispatchEvent(new Event('x'));
+			c.dispatchEvent(new Event('y', { bubbles: true }));
+			expect(seen).toEqual([[root, root], [c, root]]);
+		});
+
+		it('listens only while subscribed', () => {
+			const { c } = tree();
+			const seen = [];
+			const first = new AbortController();
+			const second = new AbortController();
+			const events = c.when('x');
+			c.dispatchEvent(new Event('x'));
+			events.subscribe(() => seen.push('first'), { signal: first.signal });
+			events.subscribe(() => seen.push('second'), { signal: second.signal });
+			c.dispatchEvent(new Event('x'));
+			first.abort();
+			c.dispatchEvent(new Event('x'));
+			second.abort();
+			c.dispatchEvent(new Event('x'));
+			expect(seen).toEqual(['first', 'second', 'second']);
+		});
+
+		it('takes capture and passive', () => {
+			const { root, c } = tree();
+			const log = [];
+			c.addEventListener('x', () => log.push('c'));
+			root.when('x', { capture: true }).subscribe(() => log.push('root'));
+			c.dispatchEvent(new Event('x'));
+			expect(log).toEqual(['root', 'c']);
+
+			c.when('y', { passive: true }).subscribe((event) => event.preventDefault());
+			expect(c.dispatchEvent(new Event('y', { cancelable: true }))).toBe(true);
+			c.when('y').subscribe((event) => event.preventDefault());
+			expect(c.dispatchEvent(new Event('y', { cancelable: true }))).toBe(false);
+		});
+
+		it('works with operators', async () => {
+			const { root, a, c } = tree();
+			const next = root.when('x').filter((event) => event.target === c).map((event) => event.target.value).first();
+			a.dispatchEvent(new Event('x', { bubbles: true }));
+			c.dispatchEvent(new Event('x', { bubbles: true }));
+			expect(await next).toBe(1);
+		});
+	});
+});
